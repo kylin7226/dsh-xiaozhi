@@ -173,6 +173,8 @@ export function applyRuntimeVoiceSettings(resolvedVoice, stateVoice = {}) {
   if (asr.appId) target.asr.appId = asr.appId
   if (asr.apiKey) target.asr.apiKey = asr.apiKey
   if (asr.apiSecret) target.asr.apiSecret = asr.apiSecret
+  // provider=local 时指定宿主识别提供方；空 = 沿用 Loader 配置 / DSH 默认选择。
+  if (asr.localProviderId) target.asr.localProviderId = asr.localProviderId
 
   // 备用服务商（多 Key 冗余）：设置里是「主用 + backups 列表」，这里原样下发；
   // 删光备用时也要写空数组，否则下一次连接还会拿着上一份备份。
@@ -480,6 +482,8 @@ export function resolveConfig(config = {}) {
         provider: text(voiceRaw.asr?.provider ?? 'mock', 'mock'),
         url: text(voiceRaw.asr?.url ?? ''),
         language: text(voiceRaw.asr?.language ?? 'zh'),
+        // provider='local' 时指定宿主 speechToText 的识别提供方 id；空 = 跟随 DSH 默认。
+        localProviderId: text(voiceRaw.asr?.localProviderId ?? voiceRaw.asr?.local_provider_id ?? ''),
         plan: Array.isArray(voiceRaw.asr?.plan) ? voiceRaw.asr.plan.map(String) : undefined,
       },
     },
@@ -493,6 +497,10 @@ export function apply(ctx, config = {}) {
   const crashGuard = installCrashGuard({ logger })
   // 本地语音识别由 Harness 的 speechToText 服务提供（SenseVoice 等），可能未装配。
   const speechToText = typeof ctx.get === 'function' ? ctx.get('speechToText') : undefined
+  // DSH 内置合成（DSH ≥0.2.3）：由 audio.cpp 等合成插件向 textToSpeech 注册 provider。
+  // 与 speechToText 同样是**可选依赖**（不进 inject）：没装合成插件时插件仍要能加载，
+  // 只有选 TTS provider=host 才在构建期显式报错。
+  const textToSpeech = typeof ctx.get === 'function' ? ctx.get('textToSpeech') : undefined
   // DSH 自己的模型厂商注册表：本插件不再保存 API Key，直接复用。
   const hostLlm = typeof ctx.get === 'function' ? ctx.get('llm') : undefined
   const resolved = resolveConfig(config)
@@ -982,6 +990,7 @@ export function apply(ctx, config = {}) {
             systemPrompt: withShortReplies(withOutputLanguage(withClock(effective.config.systemPrompt), merged.tts.language)),
             ffmpegPath: resolved.voice.ffmpegPath,
             speechToText,
+            textToSpeech,
             llm: hostLlm,
             llmAdapter: sessionAdapter ?? familyAdapter,
             logger,
@@ -1172,6 +1181,7 @@ export function apply(ctx, config = {}) {
     crashGuard,
     pending,
     speechToText,
+    textToSpeech,
     llm: hostLlm,
     sessions: sessionBridge,
     voiceSessions,
@@ -1264,6 +1274,7 @@ export function apply(ctx, config = {}) {
             buildTts: buildTtsAdapter,
             buildAsr: buildAsrAdapter,
             speechToText,
+            textToSpeech,
             sampleRate: resolved.voice.sampleRate?.uplink ?? 16_000,
             ffmpegPath: resolved.voice.ffmpegPath,
             signal: controller.signal,
@@ -1278,7 +1289,7 @@ export function apply(ctx, config = {}) {
           }
         }
         const sampleRate = resolved.voice.sampleRate?.downlink ?? 24_000
-        const adapter = buildTtsAdapter(spec, { ffmpegPath: resolved.voice.ffmpegPath, sampleRate })
+        const adapter = buildTtsAdapter(spec, { ffmpegPath: resolved.voice.ffmpegPath, sampleRate, textToSpeech })
         let bytes = 0
         let firstChunkMs = 0
         for await (const chunk of adapter.synthesize('你好，这是一次服务商连通性测试。', {

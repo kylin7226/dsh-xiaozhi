@@ -76,11 +76,17 @@
 | `select` | `PillSelect` | `options` 静态；动态枚举后续可加 `optionsEndpoint` |
 | `model` | `ModelField` | `modelKind: 'llm'` 拉 `/v1/models`；`modelKind: 'asrResource'` 拉 ASR 资源。当前值不在清单里时仍回显（补进选项）；空值用描述符 `modelHint` 占位 |
 | `hostProvider` | `HostProviderField` | 选项来自 DSH（`GET /llm/providers` → `ctx.llm.listProviders()`）；拿不到时退回文本框手填 provider id。只用于 `provider: 'host'`（复用 DSH 厂商） |
+| `speechProvider` | `SpeechProviderField` | 选项来自宿主识别 roster（`GET /asr/local` → `speechToText.listProviders()`）；空值 = 「跟随 DSH 默认」；拿不到时退回文本框。只用于 ASR `provider: 'local'` 的 `localProviderId`（2026-12-07） |
 
 **`host` 段（2026-11-10）**：`fields` 只有 `hostProvider` + `model`、`secretFields: []`、`keyless: true`，
 所以卡片显示「无需密钥」，弹窗里没有 Key 输入框。模型清单走 `GET /llm/providers?provider=<hostProvider>`
 （`ModelField` 在 `provider === 'host'` 时切到这条路径），不是厂商 `/v1/models`。
 `STAGE_META.llm.storageFields` 因此包含 `hostProvider`，备用条目也能是 host。
+
+**`host` 的 TTS 段（2026-12-07）**：`fields: []`、`secretFields: []`、`keyless: true`、`probe: {kind:'tts'}`，
+stage 级显示名「DSH 内置合成」。没有凭据可填；音色不在描述符里——`GET /voices?provider=host` 动态返回
+宿主 `textToSpeech` roster 的音色（`hostTtsVoices`，`source:'host'`），前端音色下拉按 provider 消费
+options map，无需为 host 写分支。保存边界校验是 `hostTtsIssue`（`src/voice/host-provider.js`）。
 
 字段级可选：`placeholder`、`placeholderKey`（i18n）、`note`（i18n）、`required`（表单显示 `*`，
 `commitEditor` 会拦下空值）、`showWhen: { key, equals }`（同表单条件显示）、`primaryOnly: true`

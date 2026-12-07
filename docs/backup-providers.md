@@ -23,20 +23,26 @@
 | 环节 | 允许的 provider（备用列表） | 每条配置携带的字段 |
 |---|---|---|
 | LLM | `host` / `deepseek` / `mimo`（`host` = 复用 DSH 已配置的厂商，2026-11-10 起） | `provider` `hostProvider` `model` `baseUrl` `appId` `apiKey` |
-| TTS | `edge` / `xunfei` / `volc` / `baizhi` / `deepseek` | `provider` `appId` `apiKey` `apiSecret`（2026-11-08：控制台只提交这些；`voice` `rate` `speed` `model` `resourceId` `url` 是历史兼容字段，服务端 `BACKUP_SPEC` 仍接受手工配置） |
-| ASR | `local` / `funasr` / `xunfei` / `volc` / `baizhi` / `deepseek` | `provider` `url` `language` `accent` `resourceId` `appId` `apiKey` `apiSecret` |
+| TTS | `host` / `edge` / `xunfei` / `volc` / `baizhi` / `deepseek`（`host` = DSH 内置合成，2026-12-07 起，无凭据字段） | `provider` `appId` `apiKey` `apiSecret`（2026-11-08：控制台只提交这些；`voice` `rate` `speed` `model` `resourceId` `url` 是历史兼容字段，服务端 `BACKUP_SPEC` 仍接受手工配置） |
+| ASR | `local` / `funasr` / `xunfei` / `volc` / `baizhi` / `deepseek` | `provider` `url` `language` `accent` `resourceId` `appId` `apiKey` `apiSecret` `localProviderId`（2026-12-07：`local` 指定宿主识别提供方，空 = DSH 默认） |
 
 > 服务端白名单（`src/settings.js` 的 `BACKUP_SPEC`）由描述符派生（保留 `funasr` 以兼容手工配置）；
 > **控制台只列描述符里声明过的服务商**：LLM = **DSH 已配置**（`host`，复用 DSH 的厂商与凭据，免密钥）/
 > DeepSeek / 小米 MiMo（OpenAI / 火山 / 星火已从 LLM 段移除，火山与讯飞仍保留 TTS/ASR）；
 > TTS = 火山引擎豆包 / 讯飞语音合成 / 百智云语音合成 / DeepSeek 语音合成 / 微软 Edge；ASR = 火山引擎豆包 /
-> 讯飞语音听写 / 百智云语音识别 / DeepSeek 语音识别 / 本地 SenseVoice。`mock` 与 `funasr` 不出现在下拉里。
+> 讯飞语音听写 / 百智云语音识别 / DeepSeek 语音识别 / DSH 内置识别（`local`）。TTS 段另含 **DSH 内置合成**
+> （`host`，2026-12-07）。`mock` 与 `funasr` 不出现在下拉里。
 > 旧 settings 里残留的 openai/volc/spark LLM 条目在加载时被丢弃，手写主用会在建连时以
 > `unknown LLM provider` 明确报错（不静默换厂商）。
 >
 > **`host` 条目只存 `hostProvider` + `model`**：`hostProvider` 必须是当前 DSH profile 注册过的厂商 id
 > （主用与每条备用都在保存边界校验，坏值 400），模型不能一起复用——语音场景通常要更短、更低延迟的模型。
 > 切换来源（host ↔ 直连）时 `hostProvider` 由主用编辑显式写回，不会残留成"看起来还在复用 DSH"。
+
+> **TTS 的 `host` 条目（2026-12-07）没有任何凭据字段**：复用宿主 `textToSpeech`（DSH ≥0.2.3，
+> audio.cpp 等合成插件注册）。主用与每条备用在保存边界用 `hostTtsIssue` 校验（服务缺失/无注册
+> 提供方 → 400 `invalid-host-tts`），promote/remove 让 host 顶上主用位时同样校验。音色归智能体级，
+> 空 = 跟随 DSH 默认音色；目录动态（`/voices?provider=host`）。
 
 > **小米 MiMo（`mimo`）的特殊约定**：OpenAI chat/completions 兼容，但认证头是 `api-key: <key>`
 > 而不是 `Authorization: Bearer`（`src/voice/adapters/openai-llm.js` 的 `authStyle: 'api-key'`）；

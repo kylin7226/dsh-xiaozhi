@@ -22,6 +22,7 @@ import { createFunasrAsr } from './funasr-asr.js'
 import { createMockAsr, createMockLlm, createMockTts } from './mock.js'
 import { createOpenAiLlm } from './openai-llm.js'
 import { createHostLlm } from './host-llm.js'
+import { createHostTts } from './host-tts.js'
 import { createLocalAsr } from './local-asr.js'
 import { createVolcAsr } from './volc-asr.js'
 import { createVolcHttpTts } from './volc-http-tts.js'
@@ -174,9 +175,10 @@ export function prioritizeTtsProvider(ttsSpec = {}, provider = '') {
  * 构建一个 TTS 适配器。
  *
  * @param {object} spec 一条 TTS 配置（provider/voice/rate/speed/model/resourceId/url/appId/apiKey/apiSecret…）
- * @param {{ ffmpegPath?: string, sampleRate?: number, deviceId?: string }} [options]
+ * @param {{ ffmpegPath?: string, sampleRate?: number, textToSpeech?: object, deviceId?: string }} [options]
+ *   `textToSpeech` 是 Harness 的宿主合成服务（DSH ≥0.2.3），仅 provider=host 时使用。
  */
-export function buildTtsAdapter(spec = {}, { ffmpegPath = 'ffmpeg', sampleRate = 24_000, deviceId = '' } = {}) {
+export function buildTtsAdapter(spec = {}, { ffmpegPath = 'ffmpeg', sampleRate = 24_000, textToSpeech, deviceId = '' } = {}) {
   void deviceId
   const provider = spec.provider ?? MOCK_PROVIDER
   if (provider === 'mock') {
@@ -185,6 +187,12 @@ export function buildTtsAdapter(spec = {}, { ffmpegPath = 'ffmpeg', sampleRate =
   // 音色归设备级（全局条目只有厂商+凭据）：空音色用厂商默认，跨厂商残留音色回落默认，
   // 自定义 ID 原样保留。统一在这里整理，主用/备用/`/test/provider` 走同一条规则。
   const voice = resolveTtsVoice(provider, spec.voice)
+  if (provider === 'host') {
+    // 复用 DSH 的 textToSpeech 服务（audio.cpp 等合成插件注册）。音色目录是**动态**的，
+    // 不在 VOICE_OPTIONS 里：resolveTtsVoice 对空串/未知 id 原样放行，空音色 = 跟随
+    // DSH 已配置的默认音色（host-tts.js 里交给 resolve 处理）。
+    return createHostTts({ textToSpeech, voice, sampleRate, timeoutMs: spec.timeoutMs ?? 30_000 })
+  }
   if (provider === 'edge') {
     // edge 的 MP3→PCM 全靠 ffmpeg；路径为空时在构建期就说清楚，别等第一次合成才炸。
     if (!ffmpegPath) {
@@ -249,7 +257,7 @@ export function buildTtsAdapter(spec = {}, { ffmpegPath = 'ffmpeg', sampleRate =
     })
   }
   throw new AdapterConfigError(
-    `unknown TTS provider "${provider}" (expected mock, edge, xunfei, volc, baizhi or deepseek)`,
+    `unknown TTS provider "${provider}" (expected mock, host, edge, xunfei, volc, baizhi or deepseek)`,
   )
 }
 
@@ -384,12 +392,12 @@ function buildStage(stage, primarySpec, { build, logger, deviceId, clock }) {
 /**
  * @param {object} voice resolved voice config（含各段的 backups 列表）
  * @param {{systemPrompt?: string, ffmpegPath?: string, speechToText?: object, llm?: object,
- *   logger?: object, deviceId?: string, clock?: () => number, llmAdapter?: object}} options
+ *   textToSpeech?: object, logger?: object, deviceId?: string, clock?: () => number, llmAdapter?: object}} options
  *   `llmAdapter` = 外部已建好的 LLM 适配器（DSH 会话后端），给了就不再建 provider 候选链。
  */
 export function createVoiceAdapters(
   voice,
-  { systemPrompt = '', ffmpegPath = 'ffmpeg', speechToText, llm, logger, deviceId = '', clock, llmAdapter } = {},
+  { systemPrompt = '', ffmpegPath = 'ffmpeg', speechToText, textToSpeech, llm, logger, deviceId = '', clock, llmAdapter } = {},
 ) {
   const config = voice ?? {}
   const downlinkRate = config.sampleRate?.downlink ?? 24_000
@@ -403,7 +411,7 @@ export function createVoiceAdapters(
     // 本地识别需要宿主服务句柄，随适配器一起传入，避免适配层直接依赖 ctx。
     tts: buildStage('tts', config.tts ?? {}, {
       ...shared,
-      build: (spec) => buildTtsAdapter(spec, { ffmpegPath, sampleRate: downlinkRate, deviceId }),
+      build: (spec) => buildTtsAdapter(spec, { ffmpegPath, sampleRate: downlinkRate, textToSpeech, deviceId }),
     }),
     asr: buildStage('asr', config.asr ?? {}, {
       ...shared,

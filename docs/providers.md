@@ -29,8 +29,9 @@
    `BACKUP_SPEC.providers` 由 `allProvidersForStage()` 自动派生——**加厂商不再需要改前端、
    也不需要改 `BACKUP_SPEC`**。当前控制台列出：LLM = **DSH 已配置**（`host`，复用 DSH profile 里已配置的厂商+凭据，
    免密钥）/ DeepSeek / 小米 MiMo（2026-11-09 移除 OpenAI / 火山 / 星火；火山与讯飞仍保留 TTS/ASR）；TTS = 火山引擎豆包 / 讯飞语音合成 / 百智云语音合成 / DeepSeek 语音合成 / 微软 Edge（免密钥）；
-   ASR = 火山引擎豆包 / 讯飞语音听写 / 百智云语音识别 / DeepSeek 语音识别 / 本地 SenseVoice（免密钥，Harness 内置识别）。
-   `mock` 不列出（`host` **列出**，它是 LLM 段的可选来源）；`funasr` 标 `hidden`（存储白名单保留、控制台不展示）。
+   ASR = 火山引擎豆包 / 讯飞语音听写 / 百智云语音识别 / DeepSeek 语音识别 / DSH 内置识别（`local`，免密钥，宿主 `speechToText`）。
+   TTS 段 2026-12-07 起也有 **DSH 内置合成**（`host`，免密钥，宿主 `textToSpeech`，需 DSH ≥0.2.3 + audio.cpp 等合成插件）。
+   `mock` 不列出（`host` **列出**，它是 LLM 与 TTS 段的可选来源）；`funasr` 标 `hidden`（存储白名单保留、控制台不展示）。
    **小米 MiMo 的认证头是 `api-key`，不是 Bearer**；语音场景默认
    `thinking:{type:'disabled'}`；**模型清单从厂商 `GET /v1/models` 实时拉取，代码不内置任何模型 id**（控制台选不到时手填）。
    加厂商的完整步骤与字段类型见 `docs/provider-descriptors.md`。
@@ -45,6 +46,15 @@
    `hostProvider` 是否在当前 profile 注册**（`hostProviderIssue`），坏值直接 400——否则会先落盘、等用户说完
    第一句话才以 `no adapter registered` 失败，表现为「设备一直聆听中」。直连（deepseek/mimo + 自带 Key）
    保留，用于额度分流或 DSH 厂商不可用时回退；`STAGE_META.llm.storageFields` 因此多了 `hostProvider`。
+   **复用 DSH 的 TTS（2026-12-07）**：`provider: 'host'`，运行时走 `host-tts.js`（宿主 `textToSpeech`
+   的 `resolve → synthesize`，流式 PCM-s16le）。描述符 `fields: []`、`keyless: true`——没有要填的凭据；
+   音色目录是**动态**的：`GET /voices?provider=host` 实时读宿主 roster（`hostTtsVoices`），不在内置
+   `VOICE_OPTIONS` 里；音色仍归智能体级，空 = 跟随 DSH 已配置的默认音色。输出采样率与下行不一致时
+   用 `wav.js` 线性插值重采样（逐块边界有 ±1 采样相位差，听感无影响）。主用与备用在保存边界用
+   `hostTtsIssue` 校验（服务缺失/无注册提供方 → 400 `invalid-host-tts`），构建期同样显式失败。
+   **ASR `local` 更名「DSH 内置识别」（2026-12-07）**：实际提供方由宿主 `speechToText` 的注册 roster
+   决定（不再写死 SenseVoice）；新增 `localProviderId` 字段（`speechProvider` 类型，选项来自
+   `GET /asr/local`），空 = 跟随 DSH 默认选择；该字段进了存储/编辑白名单，保存不再被剥掉。
 1. **切换粒度不同**：LLM 只在未出字前切；TTS 只在首包前切（出过音频后不换家，避免重念半句）；ASR 在整段结束时回放 PCM
    重试（缓存上限 60s，回放不推 partial）。主动打断不算失败。
 2. **粘性**：切到备用并成功后先继续用它，`cooldownMs`（默认 5 分钟）后才重新先试主用；

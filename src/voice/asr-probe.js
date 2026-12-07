@@ -10,6 +10,7 @@
  * @param {Function} options.buildTts  `buildTtsAdapter` 或等价函数
  * @param {Function} options.buildAsr  `buildAsrAdapter` 或等价函数
  * @param {object} [options.speechToText] 本地 ASR 需要的宿主服务
+ * @param {object} [options.textToSpeech] TTS provider=host 时需要的宿主合成服务
  * @param {number} [options.sampleRate] 识别采样率（默认 16000）
  * @param {string} [options.ffmpegPath]
  * @param {AbortSignal} [options.signal]
@@ -21,6 +22,7 @@ export async function probeAsr({
   buildTts,
   buildAsr,
   speechToText,
+  textToSpeech,
   sampleRate = 16_000,
   ffmpegPath = 'ffmpeg',
   signal,
@@ -30,7 +32,7 @@ export async function probeAsr({
   }
   let pcm
   try {
-    const tts = buildTts(ttsSpec, { ffmpegPath, sampleRate })
+    const tts = buildTts(ttsSpec, { ffmpegPath, sampleRate, textToSpeech })
     const chunks = []
     for await (const chunk of tts.synthesize('你好，小智，这是一次语音识别测试。', { signal, sampleRate })) {
       if (chunk?.length) chunks.push(chunk)

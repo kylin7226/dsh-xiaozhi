@@ -186,6 +186,8 @@
       llmHostNote: '复用 DSH 里已配置的厂商，不需要在这里再填 Key',
       llmHostProviderNote: '来自 DSH 当前 profile；换 profile 后要重新选',
       llmHostModelNote: '模型单独选：语音场景用短回复、低延迟的模型更合适',
+      // TTS 也复用 DSH（2026-12-07）：宿主 textToSpeech，由 audio.cpp 等合成插件提供。
+      ttsHostNote: '复用 DSH 内置合成（textToSpeech，由 audio.cpp 等插件提供），无需在这里填密钥；音色在「智能体 → 配置 → 角色」选，留空跟随 DSH 默认',
       voice: '音色',
       voiceDefault: '默认音色',
       // 智能体级 TTS 服务商（2026-11-14）：只列全局已配置的主用/备用，空 = 跟随全局主用。
@@ -287,7 +289,10 @@
       ttsPoolEmpty: '还没添加服务商',
       providerRemoved: '已删除服务商',
       providerEditPrimary: '编辑主用服务商',
-      localAsrNote: '使用 Harness 内置语音识别服务，无需填写地址或密钥。',
+      localAsrNote: '使用 DSH 内置语音识别（由 audio.cpp 等插件提供），无需填写地址或密钥。',
+      localProviderId: '识别提供方',
+      localAsrProviderNote: '来自 DSH 已注册的识别提供方；留空 = 跟随 DSH 的默认选择',
+      localAsrAuto: '跟随 DSH 默认',
       ttsEdgeKeyless: '免密钥，无需配置',
       firstToken: '首 token',
       bytes: '字节',

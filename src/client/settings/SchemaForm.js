@@ -3,17 +3,19 @@ import { t } from '../core.js'
 import { PillSelect } from '../ui/PillSelect.js'
 import { ModelField } from './ModelField.js'
 import { HostProviderField } from './HostProviderField.js'
+import { SpeechProviderField } from './SpeechProviderField.js'
 
 /**
  * 描述符驱动的表单：字段列表来自 `GET /providers` 的 `fields`，这里只负责把
  * `type` 映射到具体控件。加一个新厂商只要描述符里写字段，**不要在这里加 provider 分支**。
  *
  * 字段类型注册表（未知 type 降级为 text，保证后端先发描述符、前端后升级不会白屏）：
- *   text / url / secret / number / checkbox / select / model / hostProvider
+ *   text / url / secret / number / checkbox / select / model / hostProvider / speechProvider
  *
  * `model` 类型复用 ModelField：LLM 模型清单从厂商 `/v1/models` 拉，ASR 的 Resource ID
  * 走 `kind: 'asrResource'`（同样是后端动态枚举）。`hostProvider` 走 HostProviderField，
- * 清单来自 DSH（`ctx.llm.listProviders()`）。`showWhen` 支持同表单字段的条件显示。
+ * 清单来自 DSH（`ctx.llm.listProviders()`）。`speechProvider` 走 SpeechProviderField，
+ * 清单来自宿主识别 roster（`GET /asr/local`）。`showWhen` 支持同表单字段的条件显示。
  */
 
 const isMasked = (value) => typeof value === 'string' && value.includes('•')
@@ -77,6 +79,11 @@ const FIELD_RENDERERS = {
     onChange
   }),
   hostProvider: (field, value, onChange) => h(HostProviderField, {
+    value: value || '',
+    placeholder: field.placeholder || '',
+    onChange
+  }),
+  speechProvider: (field, value, onChange) => h(SpeechProviderField, {
     value: value || '',
     placeholder: field.placeholder || '',
     onChange

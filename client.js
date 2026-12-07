@@ -62,8 +62,10 @@ var DshXiaozhi = (() => {
       // `url` 保留在**存储**白名单里（手写 settings 的端点覆盖仍然生效、不被清掉），
       // 但**不在 editFields**：控制台不再渲染地址框，保存主用时也就不该把已有 url 覆盖成空串
       // ——那等于静默删掉别人手配的自建/代理端点还不给提示。
-      storageFields: ["url", "language", "accent", "resourceId", "appId", "apiKey", "apiSecret"],
-      editFields: ["language", "accent", "resourceId", "appId", "apiKey", "apiSecret"]
+      // `localProviderId`：provider=local 时指定宿主 speechToText 的某个识别提供方；
+      // 空 = 跟随 DSH 的默认选择。必须在白名单里，否则控制台一保存就被剥掉。
+      storageFields: ["url", "language", "accent", "resourceId", "appId", "apiKey", "apiSecret", "localProviderId"],
+      editFields: ["language", "accent", "resourceId", "appId", "apiKey", "apiSecret", "localProviderId"]
     }
   };
   var secret = (key, label = key) => ({ key, type: "secret", label, required: true });
@@ -110,6 +112,18 @@ var DshXiaozhi = (() => {
           summary: ["model"],
           secretFields: [],
           probe: { kind: "chat" }
+        },
+        // TTS 也复用 DSH（2026-12-07）：宿主 `textToSpeech` 服务（DSH ≥0.2.3，由 audio.cpp
+        // 等合成插件注册）。没有要填的凭据；音色目录是动态的（/voices?provider=host 实时读
+        // 宿主 roster），音色仍归智能体级，空 = 跟随 DSH 已配置的默认音色。
+        tts: {
+          name: "DSH \u5185\u7F6E\u5408\u6210",
+          keyless: true,
+          note: "ttsHostNote",
+          fields: [],
+          summary: [],
+          secretFields: [],
+          probe: { kind: "tts" }
         }
       }
     },
@@ -273,14 +287,19 @@ var DshXiaozhi = (() => {
     },
     {
       id: "local",
-      name: "\u672C\u5730 SenseVoice",
+      // 名字不再写死 SenseVoice（2026-12-07）：实际提供方由宿主 speechToText 的注册 roster
+      // 决定（audio.cpp 插件可注册 SenseVoice / Qwen3-ASR 等），下拉动态列出。
+      name: "DSH \u5185\u7F6E\u8BC6\u522B",
       group: "local",
       stages: {
         asr: {
-          // 本地 SenseVoice：使用 Harness 内置识别服务，不需要地址与密钥。
+          // DSH 内置识别：使用宿主 speechToText 服务，不需要地址与密钥。
           keyless: true,
           note: "localAsrNote",
-          fields: [{ key: "language", type: "text", label: "asrLanguage", placeholder: "zh_cn", note: "asrLanguageNote" }],
+          fields: [
+            { key: "localProviderId", type: "speechProvider", label: "localProviderId", note: "localAsrProviderNote" },
+            { key: "language", type: "text", label: "asrLanguage", placeholder: "zh_cn", note: "asrLanguageNote" }
+          ],
           summary: ["language"],
           secretFields: [],
           probe: { kind: "asr", labelKey: "backupTestAsr" }
@@ -679,6 +698,8 @@ var DshXiaozhi = (() => {
     llmHostNote: "\u590D\u7528 DSH \u91CC\u5DF2\u914D\u7F6E\u7684\u5382\u5546\uFF0C\u4E0D\u9700\u8981\u5728\u8FD9\u91CC\u518D\u586B Key",
     llmHostProviderNote: "\u6765\u81EA DSH \u5F53\u524D profile\uFF1B\u6362 profile \u540E\u8981\u91CD\u65B0\u9009",
     llmHostModelNote: "\u6A21\u578B\u5355\u72EC\u9009\uFF1A\u8BED\u97F3\u573A\u666F\u7528\u77ED\u56DE\u590D\u3001\u4F4E\u5EF6\u8FDF\u7684\u6A21\u578B\u66F4\u5408\u9002",
+    // TTS 也复用 DSH（2026-12-07）：宿主 textToSpeech，由 audio.cpp 等合成插件提供。
+    ttsHostNote: "\u590D\u7528 DSH \u5185\u7F6E\u5408\u6210\uFF08textToSpeech\uFF0C\u7531 audio.cpp \u7B49\u63D2\u4EF6\u63D0\u4F9B\uFF09\uFF0C\u65E0\u9700\u5728\u8FD9\u91CC\u586B\u5BC6\u94A5\uFF1B\u97F3\u8272\u5728\u300C\u667A\u80FD\u4F53 \u2192 \u914D\u7F6E \u2192 \u89D2\u8272\u300D\u9009\uFF0C\u7559\u7A7A\u8DDF\u968F DSH \u9ED8\u8BA4",
     voice: "\u97F3\u8272",
     voiceDefault: "\u9ED8\u8BA4\u97F3\u8272",
     // 智能体级 TTS 服务商（2026-11-14）：只列全局已配置的主用/备用，空 = 跟随全局主用。
@@ -780,7 +801,10 @@ var DshXiaozhi = (() => {
     ttsPoolEmpty: "\u8FD8\u6CA1\u6DFB\u52A0\u670D\u52A1\u5546",
     providerRemoved: "\u5DF2\u5220\u9664\u670D\u52A1\u5546",
     providerEditPrimary: "\u7F16\u8F91\u4E3B\u7528\u670D\u52A1\u5546",
-    localAsrNote: "\u4F7F\u7528 Harness \u5185\u7F6E\u8BED\u97F3\u8BC6\u522B\u670D\u52A1\uFF0C\u65E0\u9700\u586B\u5199\u5730\u5740\u6216\u5BC6\u94A5\u3002",
+    localAsrNote: "\u4F7F\u7528 DSH \u5185\u7F6E\u8BED\u97F3\u8BC6\u522B\uFF08\u7531 audio.cpp \u7B49\u63D2\u4EF6\u63D0\u4F9B\uFF09\uFF0C\u65E0\u9700\u586B\u5199\u5730\u5740\u6216\u5BC6\u94A5\u3002",
+    localProviderId: "\u8BC6\u522B\u63D0\u4F9B\u65B9",
+    localAsrProviderNote: "\u6765\u81EA DSH \u5DF2\u6CE8\u518C\u7684\u8BC6\u522B\u63D0\u4F9B\u65B9\uFF1B\u7559\u7A7A = \u8DDF\u968F DSH \u7684\u9ED8\u8BA4\u9009\u62E9",
+    localAsrAuto: "\u8DDF\u968F DSH \u9ED8\u8BA4",
     ttsEdgeKeyless: "\u514D\u5BC6\u94A5\uFF0C\u65E0\u9700\u914D\u7F6E",
     firstToken: "\u9996 token",
     bytes: "\u5B57\u8282",
@@ -1025,6 +1049,8 @@ var DshXiaozhi = (() => {
     llmHostNote: "Reuses a provider already configured in DSH; no key needed here",
     llmHostProviderNote: "Comes from the current DSH profile; pick again after switching profiles",
     llmHostModelNote: "Pick the model separately: voice needs short, low-latency replies",
+    // TTS reuses DSH too (2026-12-07): host textToSpeech, provided by plugins such as audio.cpp.
+    ttsHostNote: "Reuses the DSH built-in synthesizer (textToSpeech, provided by plugins such as audio.cpp); no key needed here. Pick the voice under Agent \u2192 Config \u2192 Role; empty follows the DSH default",
     voice: "Voice",
     voiceDefault: "Default voice",
     // Per-agent TTS provider (2026-11-14): only globally configured entries; empty = follow primary.
@@ -1126,7 +1152,10 @@ var DshXiaozhi = (() => {
     ttsPoolEmpty: "No providers yet",
     providerRemoved: "Provider removed",
     providerEditPrimary: "Edit primary provider",
-    localAsrNote: "Uses the built-in speech recognition service; no URL or key required.",
+    localAsrNote: "Uses the DSH built-in speech recognition (provided by plugins such as audio.cpp); no URL or key required.",
+    localProviderId: "Recognizer",
+    localAsrProviderNote: "From the recognizers registered in DSH; leave empty to follow the DSH default",
+    localAsrAuto: "Follow DSH default",
     ttsEdgeKeyless: "No key required",
     firstToken: "first token",
     bytes: "bytes",
@@ -4171,6 +4200,41 @@ var DshXiaozhi = (() => {
     });
   }
 
+  // src/client/settings/SpeechProviderField.js
+  function SpeechProviderField({ value, onChange, placeholder }) {
+    const [options, setOptions] = useState2(null);
+    useEffect2(() => {
+      let alive = true;
+      fetch("dsh-xiaozhi-7c3a/asr/local").then((response) => response.ok ? response.json() : null).then((data) => {
+        if (!alive) return;
+        const list = Array.isArray(data?.providers) ? data.providers : [];
+        setOptions(list.map((item) => ({ value: item.id, label: item.name || item.id })));
+      }).catch(() => {
+      });
+      return () => {
+        alive = false;
+      };
+    }, []);
+    if (!options || options.length === 0) {
+      return h("input", {
+        className: "xz-input",
+        value: value || "",
+        placeholder,
+        onChange: (event) => onChange(event.target.value)
+      });
+    }
+    const merged = [{ value: "", label: t("localAsrAuto") }].concat(options);
+    const text = typeof value === "string" ? value : "";
+    const withSaved = text.trim() && !merged.some((option) => option.value === value) ? [{ value, label: text }, ...merged] : merged;
+    return h(PillSelect, {
+      value,
+      options: withSaved,
+      ariaLabel: t("localProviderId"),
+      placeholder,
+      onChange
+    });
+  }
+
   // src/client/settings/SchemaForm.js
   var isMasked = (value) => typeof value === "string" && value.includes("\u2022");
   var FIELD_RENDERERS = {
@@ -4232,6 +4296,11 @@ var DshXiaozhi = (() => {
       onChange
     }),
     hostProvider: (field, value, onChange) => h(HostProviderField, {
+      value: value || "",
+      placeholder: field.placeholder || "",
+      onChange
+    }),
+    speechProvider: (field, value, onChange) => h(SpeechProviderField, {
       value: value || "",
       placeholder: field.placeholder || "",
       onChange

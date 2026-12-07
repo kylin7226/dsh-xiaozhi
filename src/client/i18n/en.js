@@ -188,6 +188,8 @@
       llmHostNote: 'Reuses a provider already configured in DSH; no key needed here',
       llmHostProviderNote: 'Comes from the current DSH profile; pick again after switching profiles',
       llmHostModelNote: 'Pick the model separately: voice needs short, low-latency replies',
+      // TTS reuses DSH too (2026-12-07): host textToSpeech, provided by plugins such as audio.cpp.
+      ttsHostNote: 'Reuses the DSH built-in synthesizer (textToSpeech, provided by plugins such as audio.cpp); no key needed here. Pick the voice under Agent → Config → Role; empty follows the DSH default',
       voice: 'Voice',
       voiceDefault: 'Default voice',
       // Per-agent TTS provider (2026-11-14): only globally configured entries; empty = follow primary.
@@ -289,7 +291,10 @@
       ttsPoolEmpty: 'No providers yet',
       providerRemoved: 'Provider removed',
       providerEditPrimary: 'Edit primary provider',
-      localAsrNote: 'Uses the built-in speech recognition service; no URL or key required.',
+      localAsrNote: 'Uses the DSH built-in speech recognition (provided by plugins such as audio.cpp); no URL or key required.',
+      localProviderId: 'Recognizer',
+      localAsrProviderNote: 'From the recognizers registered in DSH; leave empty to follow the DSH default',
+      localAsrAuto: 'Follow DSH default',
       ttsEdgeKeyless: 'No key required',
       firstToken: 'first token',
       bytes: 'bytes',

@@ -58,3 +58,29 @@ export function hostProviderIssue(hostProvider, llm) {
   }
   return null
 }
+
+/**
+ * TTS `provider: "host"` 的可用性校验（与 hostProviderIssue 同一套保存边界语义）。
+ *
+ * host TTS 复用宿主 `textToSpeech` 服务（DSH ≥0.2.3，由 audio.cpp 等合成插件注册
+ * provider）。服务缺失或没有已注册提供方时，保存当场 400 说清楚，而不是等设备
+ * 说完第一句话才发现「有字没声」。
+ *
+ * @param {object} [textToSpeech] Harness 的 textToSpeech 服务
+ * @returns {string | null} 不可用时返回面向操作者的说明，可用时返回 null
+ */
+export function hostTtsIssue(textToSpeech) {
+  if (!textToSpeech?.resolve || !textToSpeech?.synthesize) {
+    return 'textToSpeech 服务不可用：TTS provider="host" 需要 DSH ≥0.2.3 且装有 audio.cpp 等合成插件'
+  }
+  try {
+    const snapshot = typeof textToSpeech.snapshot === 'function' ? textToSpeech.snapshot() : null
+    const providers = Array.isArray(snapshot?.providers) ? snapshot.providers : []
+    if (providers.length === 0) {
+      return 'textToSpeech 没有已注册的合成提供方：请安装并启用 audio.cpp 等合成插件后重试'
+    }
+  } catch {
+    // 快照读失败不拦保存：构建适配器时还会再验一次。
+  }
+  return null
+}

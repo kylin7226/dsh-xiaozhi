@@ -78,3 +78,13 @@ test('没有 state.voice 时不炸，保持 Loader 配置', () => {
   assert.equal(voice.llm.provider, 'mock')
   assert.equal(voice.tts.voice, 'zh-CN-XiaoxiaoNeural')
 })
+
+test('localProviderId 必须从运行时设置叠上去（ASR provider=local 指定宿主识别提供方）', () => {
+  const voice = loaderVoice()
+  applyRuntimeVoiceSettings(voice, { asr: { provider: 'local', localProviderId: 'audio-cpp-asr' } })
+  assert.equal(voice.asr.provider, 'local')
+  assert.equal(voice.asr.localProviderId, 'audio-cpp-asr', '漏了它控制台选的识别提供方不会生效')
+  // 空值 = 沿用已有配置，不清空。
+  applyRuntimeVoiceSettings(voice, { asr: { localProviderId: '' } })
+  assert.equal(voice.asr.localProviderId, 'audio-cpp-asr')
+})

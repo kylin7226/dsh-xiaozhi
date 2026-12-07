@@ -12,7 +12,7 @@ import { DeviceStore } from '../src/store.js'
 const silent = { info() {}, warn() {}, error() {} }
 const CONTROL = '/dsh-xiaozhi-7c3a'
 
-async function start({ probeLlm, probeProvider, llm } = {}) {
+async function start({ probeLlm, probeProvider, llm, textToSpeech } = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'dsh-xiaozhi-settings-'))
   const config = {
     host: '127.0.0.1',
@@ -37,6 +37,7 @@ async function start({ probeLlm, probeProvider, llm } = {}) {
     probeLlm,
     probeProvider,
     llm,
+    textToSpeech,
     logger: silent,
   })
   const server = createServer((req, res) => control.handler(req, res))
@@ -999,6 +1000,141 @@ test('removing a backup keeps the primary, and removing the last one clears the 
     assert.equal((await harness.call('/settings/provider/remove', { method: 'POST', body: { kind: 'tts', index: 5 } })).status, 400)
     assert.equal((await harness.call('/settings/provider/remove', { method: 'POST', body: { kind: 'voice', index: 0 } })).status, 400)
     assert.equal((await harness.call('/settings/provider/remove', { method: 'POST', body: { kind: 'tts', index: 0 }, csrf: false })).status, 403)
+  } finally {
+    await harness.dispose()
+  }
+})
+
+/** 假宿主 textToSpeech：只实现控制台用到的 snapshot（roster/音色）。 */
+function fakeTextToSpeech(voices = ['Vivian', 'stella']) {
+  const provider = {
+    // SynthesisProviderView：info 字段平铺在顶层（与 Host Service inspect 契约一致）。
+    id: 'audio-cpp',
+    name: 'audio.cpp',
+    location: 'host-local',
+    audio: { encoding: 'pcm-s16le', sampleRate: 24_000 },
+    maxCharacters: 500,
+    voices,
+    availability: { phase: 'ready' },
+    voice: voices[0] ?? '',
+  }
+  return {
+    snapshot: () => ({ providers: [provider], selected: provider.id }),
+    resolve: (request) => ({ text: request.text, voice: request.voice ?? provider.voice, provider }),
+    async *synthesize() {},
+  }
+}
+
+test('/voices?provider=host returns the live host roster, not the static catalog', async () => {
+  const harness = await start({ textToSpeech: fakeTextToSpeech(['Vivian', 'stella']) })
+  try {
+    const host = await harness.call('/voices?provider=host')
+    assert.equal(host.status, 200)
+    assert.equal(host.json.source, 'host')
+    assert.deepEqual(host.json.options.host, [
+      { value: 'Vivian', label: 'Vivian' },
+      { value: 'stella', label: 'stella' },
+    ])
+    // 全量分支也带 host；其它厂商仍走内置目录。
+    const all = await harness.call('/voices')
+    assert.deepEqual(all.json.options.host, host.json.options.host)
+    assert.ok(all.json.options.edge.length > 0)
+    // 没有宿主服务时 host 目录为空（前端回显已存音色，不白屏）。
+    const bare = await start()
+    try {
+      const empty = await bare.call('/voices?provider=host')
+      assert.deepEqual(empty.json.options.host, [])
+    } finally {
+      await bare.dispose()
+    }
+  } finally {
+    await harness.dispose()
+  }
+})
+
+test('saving TTS provider=host is rejected at the boundary when the host service is missing', async () => {
+  const harness = await start()
+  try {
+    const rejected = await harness.call('/settings', {
+      method: 'POST',
+      body: { voice: { tts: { provider: 'host' } } },
+    })
+    assert.equal(rejected.status, 400)
+    assert.equal(rejected.json.error.code, 'invalid-host-tts')
+    // 坏值没有落盘。
+    assert.equal(harness.settings.state.voice.tts.provider, '')
+
+    // 备用条目里的 host 同样被拦。
+    const backupRejected = await harness.call('/settings', {
+      method: 'POST',
+      body: { voice: { tts: { provider: 'edge', backups: [{ provider: 'host' }] } } },
+    })
+    assert.equal(backupRejected.status, 400)
+    assert.equal(backupRejected.json.error.code, 'invalid-host-tts')
+  } finally {
+    await harness.dispose()
+  }
+})
+
+test('saving TTS provider=host passes with a registered host synthesizer', async () => {
+  const harness = await start({ textToSpeech: fakeTextToSpeech() })
+  try {
+    const saved = await harness.call('/settings', {
+      method: 'POST',
+      body: { voice: { tts: { provider: 'host' } } },
+    })
+    assert.equal(saved.status, 200)
+    assert.equal(saved.json.settings.voice.tts.provider, 'host')
+    const disk = await readDisk(harness)
+    assert.equal(disk.voice.tts.provider, 'host')
+
+    // host 备用提升为主用同样放行（promote 的保存边界校验）。
+    const withBackup = await harness.call('/settings', {
+      method: 'POST',
+      body: { voice: { tts: { provider: 'edge', backups: [{ provider: 'host' }] } } },
+    })
+    assert.equal(withBackup.status, 200)
+    const promoted = await harness.call('/settings/provider/promote', {
+      method: 'POST',
+      body: { kind: 'tts', index: 0 },
+    })
+    assert.equal(promoted.status, 200)
+    assert.equal(promoted.json.settings.voice.tts.provider, 'host')
+  } finally {
+    await harness.dispose()
+  }
+})
+
+test('ASR localProviderId survives the save round-trip (primary and backup)', async () => {
+  const harness = await start()
+  try {
+    const saved = await harness.call('/settings', {
+      method: 'POST',
+      body: {
+        voice: {
+          asr: {
+            provider: 'local',
+            localProviderId: 'audio-cpp-asr',
+            language: 'zh',
+            backups: [{ provider: 'local', localProviderId: 'sensevoice-local' }],
+          },
+        },
+      },
+    })
+    assert.equal(saved.status, 200)
+    assert.equal(saved.json.settings.voice.asr.localProviderId, 'audio-cpp-asr')
+    assert.equal(saved.json.settings.voice.asr.backups[0].localProviderId, 'sensevoice-local')
+    const disk = await readDisk(harness)
+    assert.equal(disk.voice.asr.localProviderId, 'audio-cpp-asr')
+    assert.equal(disk.voice.asr.backups[0].localProviderId, 'sensevoice-local')
+
+    // 换厂商保存不影响未提交的字段（清残留是前端 editFields 契约，服务端只写提交项）。
+    const switched = await harness.call('/settings', {
+      method: 'POST',
+      body: { voice: { asr: { provider: 'volc', apiKey: 'vk', resourceId: 'volc.seedasr.sauc.duration' } } },
+    })
+    assert.equal(switched.status, 200)
+    assert.equal(switched.json.settings.voice.asr.provider, 'volc')
   } finally {
     await harness.dispose()
   }

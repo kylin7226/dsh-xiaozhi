@@ -365,7 +365,8 @@ Service=`speech_saas_prod`，Region=`cn-beijing`）——已核对官方文档�
 | 讯飞 | TTS | APPID + APIKey + APISecret | 发音人（智能体级） | [在线语音合成 API](https://www.xfyun.cn/doc/tts/online_tts/API.html) |
 | 讯飞 | ASR | APPID + APIKey + APISecret | `language` 默认 `zh_cn` | [语音听写大模型 API](https://www.xfyun.cn/doc/spark/spark_zh_iat.html) |
 | 微软 Edge | TTS | 无（免密钥） | — | edge-tts 公共端点 |
-| 本地 SenseVoice | ASR | 无（Harness 内置） | `language` 默认 `zh_cn` | 本机服务 |
+| DSH 内置识别（`local`） | ASR | 无（宿主 `speechToText`，audio.cpp 等插件提供） | `language` 默认 `zh_cn`；`localProviderId` 空 = DSH 默认提供方 | 本机服务（2026-12-07 前叫「本地 SenseVoice」） |
+| DSH 内置合成（`host`） | TTS | 无（宿主 `textToSpeech`，DSH ≥0.2.3 + 合成插件） | 音色**动态目录**（`/voices?provider=host`），空 = DSH 默认音色；无语速/语种参数 | 本机服务（2026-12-07） |
 | DeepSeek | TTS | `Authorization: Bearer <API Key>` | 音色 `stella`（默认）/ `tide`（智能体级选）；**无语种参数**、不支持语速 | [语音合成](https://api-docs.deepseek.com/zh-cn/api/tts) |
 | DeepSeek | ASR | 同一把 API Key（Bearer） | **无语种参数**（按音频自动识别）；整段上传 ≤120s / 8 MiB | [语音识别](https://api-docs.deepseek.com/zh-cn/api/asr) |
 

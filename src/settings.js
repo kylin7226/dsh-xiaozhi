@@ -88,6 +88,8 @@ export const BACKUP_SPEC = {
       ['accent', 16],
       ['resourceId', 64],
       ['appId', 64],
+      // provider=local 时指定宿主识别提供方；空 = 跟随 DSH 默认选择。
+      ['localProviderId', 64],
     ],
     secrets: ['apiKey', 'apiSecret'],
   },
@@ -254,6 +256,7 @@ function defaults() {
         accent: '',
         resourceId: '',
         appId: '',
+        localProviderId: '',
         apiKey: '',
         apiSecret: '',
         backups: [],
@@ -378,6 +381,7 @@ export class SettingsStore {
           accent: state.voice.asr.accent,
           resourceId: state.voice.asr.resourceId,
           appId: state.voice.asr.appId,
+          localProviderId: state.voice.asr.localProviderId,
           apiKey: mask(state.voice.asr.apiKey),
           apiSecret: mask(state.voice.asr.apiSecret),
           hasApiKey: Boolean(state.voice.asr.apiKey),
@@ -483,6 +487,7 @@ export class SettingsStore {
         if (typeof asr.accent === 'string') next.voice.asr.accent = asr.accent.trim().slice(0, 16)
         if (typeof asr.resourceId === 'string') next.voice.asr.resourceId = asr.resourceId.trim().slice(0, 64)
         if (typeof asr.appId === 'string') next.voice.asr.appId = asr.appId.trim().slice(0, 64)
+        if (typeof asr.localProviderId === 'string') next.voice.asr.localProviderId = asr.localProviderId.trim().slice(0, 64)
         if (typeof asr.apiKey === 'string' && asr.apiKey.trim()) next.voice.asr.apiKey = asr.apiKey.trim().slice(0, 200)
         if (typeof asr.apiSecret === 'string' && asr.apiSecret.trim()) {
           next.voice.asr.apiSecret = asr.apiSecret.trim().slice(0, 200)

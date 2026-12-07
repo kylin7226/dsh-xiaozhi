@@ -58,8 +58,10 @@ export const STAGE_META = {
     // `url` 保留在**存储**白名单里（手写 settings 的端点覆盖仍然生效、不被清掉），
     // 但**不在 editFields**：控制台不再渲染地址框，保存主用时也就不该把已有 url 覆盖成空串
     // ——那等于静默删掉别人手配的自建/代理端点还不给提示。
-    storageFields: ['url', 'language', 'accent', 'resourceId', 'appId', 'apiKey', 'apiSecret'],
-    editFields: ['language', 'accent', 'resourceId', 'appId', 'apiKey', 'apiSecret'],
+    // `localProviderId`：provider=local 时指定宿主 speechToText 的某个识别提供方；
+    // 空 = 跟随 DSH 的默认选择。必须在白名单里，否则控制台一保存就被剥掉。
+    storageFields: ['url', 'language', 'accent', 'resourceId', 'appId', 'apiKey', 'apiSecret', 'localProviderId'],
+    editFields: ['language', 'accent', 'resourceId', 'appId', 'apiKey', 'apiSecret', 'localProviderId'],
   },
 }
 
@@ -110,6 +112,18 @@ export const PROVIDERS = [
         summary: ['model'],
         secretFields: [],
         probe: { kind: 'chat' },
+      },
+      // TTS 也复用 DSH（2026-12-07）：宿主 `textToSpeech` 服务（DSH ≥0.2.3，由 audio.cpp
+      // 等合成插件注册）。没有要填的凭据；音色目录是动态的（/voices?provider=host 实时读
+      // 宿主 roster），音色仍归智能体级，空 = 跟随 DSH 已配置的默认音色。
+      tts: {
+        name: 'DSH 内置合成',
+        keyless: true,
+        note: 'ttsHostNote',
+        fields: [],
+        summary: [],
+        secretFields: [],
+        probe: { kind: 'tts' },
       },
     },
   },
@@ -273,14 +287,19 @@ export const PROVIDERS = [
   },
   {
     id: 'local',
-    name: '本地 SenseVoice',
+    // 名字不再写死 SenseVoice（2026-12-07）：实际提供方由宿主 speechToText 的注册 roster
+    // 决定（audio.cpp 插件可注册 SenseVoice / Qwen3-ASR 等），下拉动态列出。
+    name: 'DSH 内置识别',
     group: 'local',
     stages: {
       asr: {
-        // 本地 SenseVoice：使用 Harness 内置识别服务，不需要地址与密钥。
+        // DSH 内置识别：使用宿主 speechToText 服务，不需要地址与密钥。
         keyless: true,
         note: 'localAsrNote',
-        fields: [{ key: 'language', type: 'text', label: 'asrLanguage', placeholder: 'zh_cn', note: 'asrLanguageNote' }],
+        fields: [
+          { key: 'localProviderId', type: 'speechProvider', label: 'localProviderId', note: 'localAsrProviderNote' },
+          { key: 'language', type: 'text', label: 'asrLanguage', placeholder: 'zh_cn', note: 'asrLanguageNote' },
+        ],
         summary: ['language'],
         secretFields: [],
         probe: { kind: 'asr', labelKey: 'backupTestAsr' },

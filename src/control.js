@@ -16,7 +16,8 @@ import { listLanAddresses } from './network.js'
 import { SettingsError } from './settings.js'
 import { VOICE_OPTIONS, voiceOptionsFor } from './voice/voices.js'
 import { normalizeOutputLanguage } from './voice/language.js'
-import { hostProviderIssue } from './voice/host-provider.js'
+import { hostProviderIssue, hostTtsIssue } from './voice/host-provider.js'
+import { hostTtsVoices } from './voice/adapters/host-tts.js'
 import { modelsFor } from './models.js'
 import { openAiCompatiblePreset } from './voice/adapters/index.js'
 import { localProviders } from './voice/adapters/local-asr.js'
@@ -101,6 +102,7 @@ export function createControlHandler({
   probeProvider,
   crashGuard,
   speechToText,
+  textToSpeech,
   llm,
   tools,
   memory,
@@ -992,7 +994,14 @@ export function createControlHandler({
       if (!provider) {
         const options = {}
         for (const item of Object.keys(VOICE_OPTIONS)) options[item] = voiceOptionsFor(item)
+        // host 的音色目录是动态的：来自宿主 textToSpeech 的注册 roster（audio.cpp 等），
+        // 不在内置 VOICE_OPTIONS 里；每次请求实时读快照，合成插件换模型后立即跟上。
+        options.host = hostTtsVoices(textToSpeech)
         sendJson(res, 200, { options })
+        return
+      }
+      if (provider === 'host') {
+        sendJson(res, 200, { options: { host: hostTtsVoices(textToSpeech) }, source: 'host' })
         return
       }
       // 音色列表**只有内置清单**（2026-11-13 用户决定）：火山官方 ListSpeakers 需要 AK/SK，
@@ -1116,6 +1125,32 @@ export function createControlHandler({
           }
         }
       }
+      // TTS provider="host" 复用宿主 textToSpeech：与 LLM host 同一套保存边界语义，
+      // 服务缺失/没有合成提供方时当场 400，而不是等设备说完第一句话才发现没声音。
+      const ttsPatch = body?.voice?.tts && typeof body.voice.tts === 'object' ? body.voice.tts : null
+      if (ttsPatch) {
+        const provider =
+          typeof ttsPatch.provider === 'string'
+            ? ttsPatch.provider.trim()
+            : settings.state.voice.tts.provider
+        if (provider === 'host') {
+          const issue = hostTtsIssue(textToSpeech)
+          if (issue) {
+            sendJson(res, 400, { error: { code: 'invalid-host-tts', message: issue } })
+            return
+          }
+        }
+        if (Array.isArray(ttsPatch.backups)) {
+          for (const entry of ttsPatch.backups) {
+            if (!entry || typeof entry !== 'object' || entry.provider !== 'host') continue
+            const issue = hostTtsIssue(textToSpeech)
+            if (issue) {
+              sendJson(res, 400, { error: { code: 'invalid-host-tts', message: issue } })
+              return
+            }
+          }
+        }
+      }
       await settings.update(body)
       onSettingsChanged?.()
       sendJson(res, 200, settingsPayload())
@@ -1149,6 +1184,13 @@ export function createControlHandler({
         const issue = hostProviderIssue(entry.hostProvider, llm)
         if (issue) {
           sendJson(res, 400, { error: { code: 'invalid-host-provider', message: issue } })
+          return
+        }
+      }
+      if (kind === 'tts' && entry.provider === 'host') {
+        const issue = hostTtsIssue(textToSpeech)
+        if (issue) {
+          sendJson(res, 400, { error: { code: 'invalid-host-tts', message: issue } })
           return
         }
       }
@@ -1186,6 +1228,13 @@ export function createControlHandler({
         const issue = hostProviderIssue(voice.backups[0].hostProvider, llm)
         if (issue) {
           sendJson(res, 400, { error: { code: 'invalid-host-provider', message: issue } })
+          return
+        }
+      }
+      if (kind === 'tts' && index === 0 && voice.backups?.[0]?.provider === 'host') {
+        const issue = hostTtsIssue(textToSpeech)
+        if (issue) {
+          sendJson(res, 400, { error: { code: 'invalid-host-tts', message: issue } })
           return
         }
       }

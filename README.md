@@ -297,20 +297,23 @@ MiMo 无默认仍要选（模型清单走 `/v1/models`）；**LLM 可选「DSH �
 | 环节 | 可选服务商 |
 |---|---|
 | LLM | **DSH 已配置**（复用 DSH 的厂商与凭据，免密钥）/ DeepSeek / 小米 MiMo |
-| TTS | 火山引擎豆包 / 讯飞语音合成 / 百智云语音合成 / DeepSeek 语音合成 / 微软 Edge（免密钥） |
-| ASR | 火山引擎豆包 / 讯飞语音听写 / 百智云语音识别 / DeepSeek 语音识别 / 本地 SenseVoice（免密钥，用 Harness 内置识别） |
+| TTS | **DSH 内置合成**（`host`，复用 DSH 的 `textToSpeech`，免密钥；需 DSH ≥0.2.3 + audio.cpp 等合成插件，2026-12-07）/ 火山引擎豆包 / 讯飞语音合成 / 百智云语音合成 / DeepSeek 语音合成 / 微软 Edge（免密钥） |
+| ASR | 火山引擎豆包 / 讯飞语音听写 / 百智云语音识别 / DeepSeek 语音识别 / **DSH 内置识别**（`local`，免密钥，用 DSH 的 `speechToText`；可指定识别提供方，2026-12-07 前叫「本地 SenseVoice」） |
 
-`mock`（仅桌面联调）、`host`（Harness 自带厂商，没有服务商 Key）、`funasr`（需本机额外部署
-FunASR 服务）不出现在下拉里；其中 FunASR 适配器仍保留在服务端，手工写配置可用，只是控制台不列。
+`mock`（仅桌面联调）与 `funasr`（需本机额外部署 FunASR 服务）不出现在下拉里；其中 FunASR
+适配器仍保留在服务端，手工写配置可用，只是控制台不列。`host` 在 LLM 与 TTS 两段都列出
+（复用 DSH 已配置的服务，免密钥）；`local` 在 ASR 段列出（DSH 内置识别）。
 
 **厂商端点地址一律内置在适配器里，控制台不再出现「ASR 地址」这类输入框**（2026-11-09）：地址几乎不改，
 露在表单里只会让人以为必须填。需要自建/代理端点时，手写 `settings.json` 的 `voice.asr.url` 仍然生效
 （存储白名单保留该字段，主用保存也不会把它覆盖成空串）；LLM 的 `Base URL` 不在其中，仍保留在表单里。
 
-> **LLM 主路径是插件直连服务商**（`voice.llm.provider` = `deepseek` / `mimo` / …，用本插件自己
-> 填的 Key）。`host`（复用 DSH 自己的 `llm` 服务）只是历史兼容路径：**智能体级不再自动切 host**，
-> 只有全局显式选 `host` 时才走它。线上曾因设备 `hostProvider` 覆盖把 provider 强切成 host，
-> 持续报 `no adapter registered for provider "…"`，设备停在「聆听中」，2026-11-07 已改回直连。
+> **LLM/TTS/ASR 三段都可以选「复用 DSH」**：LLM = `host`（DSH 已配置的厂商，2026-11-10 起
+> 排在首位）、TTS = `host`（DSH 内置合成，2026-12-07）、ASR = `local`（DSH 内置识别）。
+> 直连服务商（自己填 Key）保留，用于额度分流或 DSH 服务不可用时回退。历史教训保留：
+> **智能体级不自动切 host**，只有全局显式选中才走它——线上曾因设备 `hostProvider` 覆盖把
+> provider 强切成 host，持续报 `no adapter registered for provider "…"`，设备停在「聆听中」
+> （2026-11-07 修复）。
 
 完整契约见 [`docs/backup-providers.md`](docs/backup-providers.md)，选择器规范见
 [`docs/pill-popover.md`](docs/pill-popover.md)。
@@ -482,8 +485,8 @@ initialize/tools/list/tools/call，客户端回 result；工具按 `agentId` 聚
 
 ### 厂商与协议
 
-ASR / LLM / TTS 三段各自独立配置，**互不共享凭据**；默认全部走插件直连厂商（自己填 Key），
-不消耗 DSH 自身模型的额度。`host`（Harness 宿主 LLM）仅作历史兼容，需在全局设置里显式选中。
+ASR / LLM / TTS 三段各自独立配置，**互不共享凭据**；每段都可以选「复用 DSH」（LLM/TTS =
+`host`、ASR = `local`，用 DSH 已配置的服务与凭据）或直连厂商（自己填 Key，不消耗 DSH 额度）。
 TTS 段的全局配置只有「厂商 + 凭据」，音色（= TTS 模型族）按智能体在「智能体 → 配置 → 角色」选，
 留空 = 厂商默认（2026-11-08）。
 
@@ -501,6 +504,8 @@ TTS 段的全局配置只有「厂商 + 凭据」，音色（= TTS 模型族）�
 | ASR | `volc`（豆包） | `wss://openspeech.bytedance.com/api/v3/sauc/bigmodel_async`，二进制帧 + gzip，只支持 2.0 资源（`volc.seedasr.*`） | 已实现（2026-11-06 用真实语音端到端验证） |
 | ASR | `deepseek` | `POST https://api.deepseek.com/v1/tools/asr`：**整段批处理**（缓存 PCM → 16-bit WAV → multipart 上传），无流式、无语种参数；≤120s / 8 MiB，超限截断 | 已实现（单测覆盖上传形状/采样率归一/截断/错误码；真实 Key 未实测） |
 | TTS | `deepseek` | `POST https://api.deepseek.com/v1/tools/tts`：整段 WAV 返回，JS 内剥头（**不需要 ffmpeg**）；音色 `stella` / `tide`，无“语种/语速”参数；10,000 计费字符上限 | 已实现（单测覆盖请求体/WAV 解析/重采样/400/上限；真实 Key 未实测） |
+| TTS | `host`（DSH 内置合成） | 走 DSH 的 `textToSpeech` 服务（DSH ≥0.2.3，由 audio.cpp 等合成插件注册）：`resolve → synthesize` **流式 PCM-s16le**，输出率与下行不一致时线性插值重采样；空音色 = DSH 已配置的默认音色，音色目录动态（`/voices?provider=host`）；无“语种/语速”参数 | 已实现（单测覆盖重采样/奇字节对齐/打断/超时/failover；真机端到端未实测） |
+| ASR | `local`（DSH 内置识别） | 走 DSH 的 `speechToText` 服务（audio.cpp 等插件注册，SenseVoice / Qwen3-ASR 等）：缓存 PCM → 整段 WAV → `transcribe`，无流式中间结果；`localProviderId` 可指定提供方（空 = DSH 默认） | 已实现（契约按 Host Service inspect 核实；真机端到端未实测） |
 
 讯飞三件套的签名规则一致（`host/date/request-line` 的 HMAC-SHA256，再 base64 包成 `authorization`），实现在 `src/voice/adapters/xunfei-auth.js`，被 iat 与 tts 共用。
 
@@ -551,7 +556,7 @@ TTS 段的全局配置只有「厂商 + 凭据」，音色（= TTS 模型族）�
 
 智能体「角色」页选「跟随音色」会删除该智能体的 `language` 覆盖、撤掉语种指令；如果只在 `cordis.patch.yml` 里写过默认语种，需要智能体上显式选一次别的值再选回来，才能覆盖掉它。
 
-实测（`node --test "test/*.test.mjs"`，350 项）：
+实测（`node --test "test/*.test.mjs"`，365 项）：
 
 | 指标 | 结果 | 条件 |
 |---|---|---|
@@ -619,7 +624,7 @@ npm run smoke    # 真实 React SSR 渲染主要页面 + slot 注册校验
 ## 测试
 
 ```powershell
-node --test "test/*.test.mjs"   # 350 项
+node --test "test/*.test.mjs"   # 365 项
 npm run build && npm run smoke  # 控制台构建 + 冒烟
 ```
 
@@ -630,7 +635,10 @@ npm run build && npm run smoke  # 控制台构建 + 冒烟
 - **局域网信任（默认改为待审核）**：`autoProvision: false`（默认）时，陌生设备只进 `pending.json`，控制台批准后才建档；`autoProvision: true` 则恢复“任何能访问 8989 的设备都自动登记”的旧行为。公网暴露前仍应加 WS 鉴权/防火墙。
 - 手表侧的 OTA 地址与网关地址要手工填一次（配网页面）；插件会广播 `_xiaozhi._tcp`（mDNS），路由器隔离多播时才会回落到手工地址/云端。
 - TTS 首包延迟受供应商限制（见上）。
-- ASR 依赖外部 FunASR 服务；无该服务时只能用 `mock`。
+- ASR 可选 DSH 内置识别（`local`，需 audio.cpp 等识别插件）、云厂商或自部署 FunASR；都没有时只能用 `mock`。
+- **DSH 内置合成（TTS `host`）需要 DSH ≥0.2.3 且装有合成插件**（如 audio.cpp）：服务缺失时
+  保存边界直接 400、构建期明确报错；真机端到端延迟未实测。逐块重采样在块边界与整段插值
+  有 ±1 采样的相位差（听感无影响，单测钉住不丢字节）。
 - 无唤醒词：依赖设备侧唤醒或持续监听。
 - 音频编解码依赖本机 `ffmpeg`；缺失时语音禁用，网关功能不受影响。
 - **自动切换是「会话内候选链」**：配置改动在设备下一次连接才生效；LLM 已经出字之后不会中途换家；
