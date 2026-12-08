@@ -75,6 +75,7 @@ export const BACKUP_SPEC = {
       ['model', 64],
       ['resourceId', 64],
       ['url', 200],
+      ['baseUrl', 300],
       ['appId', 64],
     ],
     secrets: ['apiKey', 'apiSecret'],
@@ -246,6 +247,7 @@ function defaults() {
         apiKey: '',
         apiSecret: '',
         url: '',
+        baseUrl: '',
         backups: [],
         configured: false,
       },
@@ -367,6 +369,7 @@ export class SettingsStore {
           model: state.voice.tts.model,
           resourceId: state.voice.tts.resourceId,
           url: state.voice.tts.url,
+          baseUrl: state.voice.tts.baseUrl,
           appId: state.voice.tts.appId,
           apiKey: mask(state.voice.tts.apiKey),
           apiSecret: mask(state.voice.tts.apiSecret),
@@ -466,6 +469,7 @@ export class SettingsStore {
           next.voice.tts.speed = String(tts.speed).trim().slice(0, 6)
         }
         if (typeof tts.url === 'string') next.voice.tts.url = tts.url.trim().slice(0, 200)
+        if (typeof tts.baseUrl === 'string') next.voice.tts.baseUrl = tts.baseUrl.trim().slice(0, 300)
         if (typeof tts.model === 'string') next.voice.tts.model = tts.model.trim().slice(0, 64)
         if (typeof tts.resourceId === 'string') next.voice.tts.resourceId = tts.resourceId.trim().slice(0, 64)
         if (typeof tts.appId === 'string') next.voice.tts.appId = tts.appId.trim().slice(0, 64)

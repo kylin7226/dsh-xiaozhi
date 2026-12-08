@@ -30,6 +30,8 @@
    也不需要改 `BACKUP_SPEC`**。当前控制台列出：LLM = **DSH 已配置**（`host`，复用 DSH profile 里已配置的厂商+凭据，
    免密钥）/ DeepSeek / 小米 MiMo（2026-11-09 移除 OpenAI / 火山 / 星火；火山与讯飞仍保留 TTS/ASR）；TTS = 火山引擎豆包 / 讯飞语音合成 / 百智云语音合成 / DeepSeek 语音合成 / 微软 Edge（免密钥）；
    ASR = 火山引擎豆包 / 讯飞语音听写 / 百智云语音识别 / DeepSeek 语音识别 / DSH 内置识别（`local`，免密钥，宿主 `speechToText`）。
+   TTS 段另有 **OpenAI 兼容合成**（`openai-tts`，2026-12-08：自建 GPT-SoVITS / CosyVoice / Kokoro 等的 `POST {baseUrl}/audio/speech`，
+   流式拆 WAV、降混、重采样；`baseUrl` 为必填，`apiKey` 可空，`voice`/`speed` 可选；`STAGE_META.tts` 因此多了 `baseUrl`）。
    TTS 段 2026-12-07 起也有 **DSH 内置合成**（`host`，免密钥，宿主 `textToSpeech`，需 DSH ≥0.2.3 + audio.cpp 等合成插件）。
    `mock` 不列出（`host` **列出**，它是 LLM 与 TTS 段的可选来源）；`funasr` 标 `hidden`（存储白名单保留、控制台不展示）。
    **小米 MiMo 的认证头是 `api-key`，不是 Bearer**；语音场景默认

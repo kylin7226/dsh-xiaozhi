@@ -17,6 +17,7 @@ import { createBaizhiAsr } from './baizhi-asr.js'
 import { createBaizhiTts, baizhiSpeedPreset } from './baizhi-tts.js'
 import { createDeepseekAsr } from './deepseek-asr.js'
 import { createDeepseekTts } from './deepseek-tts.js'
+import { createOpenAiTts } from './openai-tts.js'
 import { createFailoverAsr, createFailoverLlm, createFailoverTts } from './failover.js'
 import { createFunasrAsr } from './funasr-asr.js'
 import { createMockAsr, createMockLlm, createMockTts } from './mock.js'
@@ -245,6 +246,21 @@ export function buildTtsAdapter(spec = {}, { ffmpegPath = 'ffmpeg', sampleRate =
       timeoutMs: spec.timeoutMs ?? 20_000,
     })
   }
+  if (provider === 'openai-tts') {
+    // 自建服务的地址必须显式给；音色是服务端自定义 id（没有目录），空 = 不下发。
+    if (!String(spec.baseUrl ?? '').trim()) {
+      throw new AdapterConfigError('voice.tts.baseUrl is required for the openai-tts provider（服务的 /v1 地址）')
+    }
+    return createOpenAiTts({
+      baseUrl: spec.baseUrl,
+      apiKey: spec.apiKey,
+      voice,
+      model: spec.model || '',
+      speed: spec.speed,
+      sampleRate,
+      timeoutMs: spec.timeoutMs ?? 60_000,
+    })
+  }
   if (provider === 'deepseek') {
     // 同一把 DeepSeek Key 也用于 LLM（`OPENAI_COMPATIBLE.deepseek`）与联网工具；语音段
     // 只是多两个端点。**不支持语速**，`spec.speed` / `spec.rate` 故意不下发。
@@ -257,7 +273,7 @@ export function buildTtsAdapter(spec = {}, { ffmpegPath = 'ffmpeg', sampleRate =
     })
   }
   throw new AdapterConfigError(
-    `unknown TTS provider "${provider}" (expected mock, host, edge, xunfei, volc, baizhi or deepseek)`,
+    `unknown TTS provider "${provider}" (expected mock, host, edge, xunfei, volc, baizhi, deepseek or openai-tts)`,
   )
 }
 

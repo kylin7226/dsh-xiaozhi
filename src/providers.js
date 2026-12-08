@@ -50,8 +50,10 @@ export const STAGE_META = {
   },
   tts: {
     labelKey: 'step5',
-    storageFields: ['voice', 'rate', 'speed', 'model', 'resourceId', 'url', 'appId', 'apiKey', 'apiSecret'],
-    editFields: ['appId', 'apiKey', 'apiSecret'],
+    // `baseUrl`：OpenAI 兼容合成这类自建服务的地址（2026-12-08）。其它厂商端点内置、不用填；
+    // 留在 editFields 里，换厂商时清掉上一家的地址。
+    storageFields: ['voice', 'rate', 'speed', 'model', 'resourceId', 'url', 'baseUrl', 'appId', 'apiKey', 'apiSecret'],
+    editFields: ['baseUrl', 'appId', 'apiKey', 'apiSecret'],
   },
   asr: {
     labelKey: 'step3',
@@ -266,6 +268,29 @@ export const PROVIDERS = [
         summary: ['language'],
         secretFields: ['apiKey'],
         probe: { kind: 'asr', labelKey: 'backupTestAsr' },
+      },
+    },
+  },
+  {
+    // OpenAI 兼容合成（2026-12-08）：自建 GPT-SoVITS / CosyVoice / Kokoro 等常提供
+    // `POST {baseUrl}/audio/speech`。音色是服务端自定义的 id（没有可枚举的目录），
+    // 所以这里给一个可选的音色输入框；留空 = 不下发，用服务端默认音色。
+    id: 'openai-tts',
+    name: 'OpenAI 兼容合成',
+    group: 'local',
+    stages: {
+      tts: {
+        note: 'openaiTtsNote',
+        fields: [
+          { key: 'baseUrl', type: 'url', label: 'baseUrl', placeholder: 'http://127.0.0.1:9880/v1', required: true },
+          { key: 'model', type: 'text', label: 'model', placeholder: '可选' },
+          { key: 'voice', type: 'text', label: 'openaiTtsVoice', placeholder: '服务端的音色 id，留空用默认', note: 'openaiTtsVoiceNote' },
+          { key: 'speed', type: 'text', label: 'openaiTtsSpeed', placeholder: '1.0 / 1.2 / slow / +20%' },
+          { key: 'apiKey', type: 'secret', label: 'apiKey', note: 'openaiTtsKeyNote' },
+        ],
+        summary: ['baseUrl', 'voice'],
+        secretFields: ['apiKey'],
+        probe: { kind: 'tts' },
       },
     },
   },

@@ -303,7 +303,7 @@ MiMo 无默认仍要选（模型清单走 `/v1/models`）；**LLM 可选「DSH �
 | 环节 | 可选服务商 |
 |---|---|
 | LLM | **DSH 已配置**（复用 DSH 的厂商与凭据，免密钥）/ DeepSeek / 小米 MiMo |
-| TTS | **DSH 内置合成**（`host`，复用 DSH 的 `textToSpeech`，免密钥；需 DSH ≥0.2.3 + audio.cpp 等合成插件，2026-12-07）/ 火山引擎豆包 / 讯飞语音合成 / 百智云语音合成 / DeepSeek 语音合成 / 微软 Edge（免密钥） |
+| TTS | **OpenAI 兼容合成**（`openai-tts`，接自建的 GPT-SoVITS / CosyVoice / Kokoro 等 `/v1/audio/speech`，2026-12-08）/ **DSH 内置合成**（`host`，复用 DSH 的 `textToSpeech`，免密钥；需 DSH ≥0.2.3 + audio.cpp 等合成插件，2026-12-07）/ 火山引擎豆包 / 讯飞语音合成 / 百智云语音合成 / DeepSeek 语音合成 / 微软 Edge（免密钥） |
 | ASR | 火山引擎豆包 / 讯飞语音听写 / 百智云语音识别 / DeepSeek 语音识别 / **DSH 内置识别**（`local`，免密钥，用 DSH 的 `speechToText`；可指定识别提供方，2026-12-07 前叫「本地 SenseVoice」） |
 
 `mock`（仅桌面联调）与 `funasr`（需本机额外部署 FunASR 服务）不出现在下拉里；其中 FunASR
@@ -510,6 +510,7 @@ TTS 段的全局配置只有「厂商 + 凭据」，音色（= TTS 模型族）�
 | ASR | `volc`（豆包） | `wss://openspeech.bytedance.com/api/v3/sauc/bigmodel_async`，二进制帧 + gzip，只支持 2.0 资源（`volc.seedasr.*`） | 已实现（2026-11-06 用真实语音端到端验证） |
 | ASR | `deepseek` | `POST https://api.deepseek.com/v1/tools/asr`：**整段批处理**（缓存 PCM → 16-bit WAV → multipart 上传），无流式、无语种参数；≤120s / 8 MiB，超限截断 | 已实现（单测覆盖上传形状/采样率归一/截断/错误码；真实 Key 未实测） |
 | TTS | `deepseek` | `POST https://api.deepseek.com/v1/tools/tts`：整段 WAV 返回，JS 内剥头（**不需要 ffmpeg**）；音色 `stella` / `tide`，无“语种/语速”参数；10,000 计费字符上限 | 已实现（单测覆盖请求体/WAV 解析/重采样/400/上限；真实 Key 未实测） |
+| TTS | `openai-tts`（OpenAI 兼容） | `POST {baseUrl}/audio/speech`，请求 `{ model?, input, voice?, response_format:'wav', speed? }`；**流式拆 WAV**（读到 `data` 块就开始吐 PCM，不等整段下载）、立体声降单声道、按 WAV 头的真实采样率重采样；`apiKey` 可不填；音色是服务端自定义名称（全局可填一个默认，智能体可覆盖）；只支持 16-bit PCM WAV | 已实现（单测覆盖拆包/切块/降混/重采样/错误；真实自建服务未实测） |
 | TTS | `host`（DSH 内置合成） | 走 DSH 的 `textToSpeech` 服务（DSH ≥0.2.3，由 audio.cpp 等合成插件注册）：`resolve → synthesize` **流式 PCM-s16le**，输出率与下行不一致时线性插值重采样；空音色 = DSH 已配置的默认音色，音色目录动态（`/voices?provider=host`）；无“语种/语速”参数 | 已实现（单测覆盖重采样/奇字节对齐/打断/超时/failover；真机端到端未实测） |
 | ASR | `local`（DSH 内置识别） | 走 DSH 的 `speechToText` 服务（audio.cpp 等插件注册，SenseVoice / Qwen3-ASR 等）：缓存 PCM → 整段 WAV → `transcribe`，无流式中间结果；`localProviderId` 可指定提供方（空 = DSH 默认） | 已实现（契约按 Host Service inspect 核实；真机端到端未实测） |
 

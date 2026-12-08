@@ -178,3 +178,9 @@ node --check client.js
 
 手动：`curl http://127.0.0.1:<gui-port>/dsh-xiaozhi-7c3a/providers` 应返回描述符；
 控制台「全局设置 → 服务商 → 管理 → 添加备用」的下拉里应包含新厂商。
+
+**`openai-tts` 段（2026-12-08）**：`fields` 为 `baseUrl`（`url`，必填）、`model`、`voice`、`speed`、`apiKey`（`secret`，不必填，note 说明自建服务常不鉴权）。
+这是唯一一个把 `baseUrl` 画在 TTS 表单里的厂商——它的地址就是用户自己的服务，没有「内置端点」可言；
+`apiKey` 不带 `required`，卡片摘要取 `baseUrl` 与 `voice`。音色没有目录（`VOICE_OPTIONS` 无条目），
+`resolveTtsVoice` 对空目录的厂商原样放行，所以全局填的音色会直接下发给服务端。适配器：`src/voice/adapters/openai-tts.js`。
+

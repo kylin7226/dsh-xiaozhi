@@ -54,8 +54,10 @@ var DshXiaozhi = (() => {
     },
     tts: {
       labelKey: "step5",
-      storageFields: ["voice", "rate", "speed", "model", "resourceId", "url", "appId", "apiKey", "apiSecret"],
-      editFields: ["appId", "apiKey", "apiSecret"]
+      // `baseUrl`：OpenAI 兼容合成这类自建服务的地址（2026-12-08）。其它厂商端点内置、不用填；
+      // 留在 editFields 里，换厂商时清掉上一家的地址。
+      storageFields: ["voice", "rate", "speed", "model", "resourceId", "url", "baseUrl", "appId", "apiKey", "apiSecret"],
+      editFields: ["baseUrl", "appId", "apiKey", "apiSecret"]
     },
     asr: {
       labelKey: "step3",
@@ -266,6 +268,29 @@ var DshXiaozhi = (() => {
           summary: ["language"],
           secretFields: ["apiKey"],
           probe: { kind: "asr", labelKey: "backupTestAsr" }
+        }
+      }
+    },
+    {
+      // OpenAI 兼容合成（2026-12-08）：自建 GPT-SoVITS / CosyVoice / Kokoro 等常提供
+      // `POST {baseUrl}/audio/speech`。音色是服务端自定义的 id（没有可枚举的目录），
+      // 所以这里给一个可选的音色输入框；留空 = 不下发，用服务端默认音色。
+      id: "openai-tts",
+      name: "OpenAI \u517C\u5BB9\u5408\u6210",
+      group: "local",
+      stages: {
+        tts: {
+          note: "openaiTtsNote",
+          fields: [
+            { key: "baseUrl", type: "url", label: "baseUrl", placeholder: "http://127.0.0.1:9880/v1", required: true },
+            { key: "model", type: "text", label: "model", placeholder: "\u53EF\u9009" },
+            { key: "voice", type: "text", label: "openaiTtsVoice", placeholder: "\u670D\u52A1\u7AEF\u7684\u97F3\u8272 id\uFF0C\u7559\u7A7A\u7528\u9ED8\u8BA4", note: "openaiTtsVoiceNote" },
+            { key: "speed", type: "text", label: "openaiTtsSpeed", placeholder: "1.0 / 1.2 / slow / +20%" },
+            { key: "apiKey", type: "secret", label: "apiKey", note: "openaiTtsKeyNote" }
+          ],
+          summary: ["baseUrl", "voice"],
+          secretFields: ["apiKey"],
+          probe: { kind: "tts" }
         }
       }
     },
@@ -811,6 +836,11 @@ var DshXiaozhi = (() => {
     localAsrProviderNote: "\u6765\u81EA DSH \u5DF2\u6CE8\u518C\u7684\u8BC6\u522B\u63D0\u4F9B\u65B9\uFF1B\u7559\u7A7A = \u8DDF\u968F DSH \u7684\u9ED8\u8BA4\u9009\u62E9",
     localAsrAuto: "\u8DDF\u968F DSH \u9ED8\u8BA4",
     ttsEdgeKeyless: "\u514D\u5BC6\u94A5\uFF0C\u65E0\u9700\u914D\u7F6E",
+    openaiTtsNote: "\u63A5\u5165\u81EA\u5EFA\u7684 GPT-SoVITS / CosyVoice / Kokoro \u7B49\u670D\u52A1\u7684 OpenAI \u517C\u5BB9\u63A5\u53E3\uFF08POST {\u5730\u5740}/audio/speech\uFF09\u3002\u670D\u52A1\u7AEF\u9700\u8F93\u51FA WAV\uFF1B\u97F3\u8272\u662F\u670D\u52A1\u7AEF\u81EA\u5DF1\u5B9A\u4E49\u7684\u540D\u79F0\uFF0C\u8FD9\u91CC\u6CA1\u6709\u53EF\u9009\u76EE\u5F55\u3002",
+    openaiTtsVoice: "\u97F3\u8272\u540D\u79F0",
+    openaiTtsVoiceNote: "\u586B\u670D\u52A1\u7AEF\u5B9A\u4E49\u7684\u97F3\u8272 id \u6216\u53C2\u8003\u97F3\u9891\u540D\u79F0\uFF1B\u7559\u7A7A\u5219\u4E0D\u4E0B\u53D1\uFF0C\u7528\u670D\u52A1\u7AEF\u9ED8\u8BA4\u97F3\u8272\u3002\u667A\u80FD\u4F53\u91CC\u9009\u4E86\u97F3\u8272\u4F1A\u4F18\u5148\u751F\u6548\u3002",
+    openaiTtsSpeed: "\u8BED\u901F\uFF08\u53EF\u9009\uFF09",
+    openaiTtsKeyNote: "\u81EA\u5EFA\u670D\u52A1\u901A\u5E38\u4E0D\u9700\u8981\uFF1B\u670D\u52A1\u7AEF\u8981\u6C42\u9274\u6743\u65F6\u624D\u586B\u3002",
     firstToken: "\u9996 token",
     bytes: "\u5B57\u8282",
     saved: "\u5DF2\u4FDD\u5B58",
@@ -1167,6 +1197,11 @@ var DshXiaozhi = (() => {
     localAsrProviderNote: "From the recognizers registered in DSH; leave empty to follow the DSH default",
     localAsrAuto: "Follow DSH default",
     ttsEdgeKeyless: "No key required",
+    openaiTtsNote: "Connects a self-hosted server that exposes the OpenAI-compatible endpoint POST {base}/audio/speech (GPT-SoVITS, CosyVoice, Kokoro and similar). The server must return WAV. Voice names are defined by your server; there is no catalog here.",
+    openaiTtsVoice: "Voice name",
+    openaiTtsVoiceNote: "A voice id or reference-audio name defined by your server. Leave empty to send none and use the server default. A voice chosen on the agent takes precedence.",
+    openaiTtsSpeed: "Speed (optional)",
+    openaiTtsKeyNote: "Usually unnecessary for a self-hosted server; fill in only when the server requires authentication.",
     firstToken: "first token",
     bytes: "bytes",
     saved: "Saved",

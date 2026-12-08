@@ -160,6 +160,7 @@ export function applyRuntimeVoiceSettings(resolvedVoice, stateVoice = {}) {
   if (tts.model) target.tts.model = tts.model
   if (tts.resourceId) target.tts.resourceId = tts.resourceId
   if (tts.url) target.tts.url = tts.url
+  if (tts.baseUrl) target.tts.baseUrl = tts.baseUrl
   if (tts.appId) target.tts.appId = tts.appId
   if (tts.apiKey) target.tts.apiKey = tts.apiKey
   if (tts.apiSecret) target.tts.apiSecret = tts.apiSecret
@@ -478,6 +479,8 @@ export function resolveConfig(config = {}) {
         // 输出语种：空 = 不干预（跟随音色）。只收白名单值，见 src/voice/language.js。
         language: normalizeOutputLanguage(text(voiceRaw.tts?.language ?? '')),
         rate: text(voiceRaw.tts?.rate ?? ''),
+        // OpenAI 兼容合成（`openai-tts`）的服务地址；其它厂商不读它。
+        baseUrl: text(voiceRaw.tts?.baseUrl ?? voiceRaw.tts?.base_url ?? ''),
       },
       asr: {
         provider: text(voiceRaw.asr?.provider ?? 'mock', 'mock'),
