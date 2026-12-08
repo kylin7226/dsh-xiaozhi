@@ -42,6 +42,7 @@ function usableController(controller) {
  */
 export function createSessionBridge({ sessionController, getController, on, logger = {} } = {}) {
   const listeners = new Map()
+  const toolCallWatchers = new Set()
   // 会话运行态：控制台要显示「这条 Bot 的会话现在有没有在跑」。`api-session/status`
   // 是全局事件（sessionId + running），比逐个订阅 agent/status 便宜；`agent/status`
   // 作为补充，覆盖宿主只发后者的情况。
@@ -62,6 +63,17 @@ export function createSessionBridge({ sessionController, getController, on, logg
 
   function dispatch(sessionId, event) {
     if (disposed || !sessionId) return
+    // 工具调用的全局观察者（2026-12-08）：语音审批要把「将要执行什么」念给用户，
+    // 而审批请求只带 callId 与工具名，参数要从这条事件里按 callId 找回来。
+    if (event?.type === 'tool/call') {
+      for (const watcher of [...toolCallWatchers]) {
+        try {
+          watcher(sessionId, event.data ?? {})
+        } catch (error) {
+          logger.warn?.(`dsh-xiaozhi: tool-call watcher failed: ${error?.message ?? error}`)
+        }
+      }
+    }
     const set = listeners.get(sessionId)
     if (!set || set.size === 0) return
     // 复制一份再回调：监听器里 unsubscribe 自己不会破坏本次迭代。
@@ -155,6 +167,12 @@ export function createSessionBridge({ sessionController, getController, on, logg
      */
     setQuestionAnswerer(handler) {
       questionAnswerer = typeof handler === 'function' ? handler : null
+    },
+
+    /** 订阅所有会话的 `tool/call` 事件（回调参数：sessionId、事件 data）。 */
+    setToolCallWatcher(handler) {
+      toolCallWatchers.clear()
+      if (typeof handler === 'function') toolCallWatchers.add(handler)
     },
 
     /** 最近会话，供控制台「绑定会话」下拉使用。失败只返回空数组。 */

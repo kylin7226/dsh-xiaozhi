@@ -168,3 +168,13 @@ npm run build; npm run smoke
 - **生效条件**：Bot 的回答来源是「DSH 会话」；指令必须**整句就是指令**（≤20 字，允许「请 / 我想 / 我们 / 帮我」等前缀和语气词）。识别到就当场换会话并直接应答一句，这一轮不向 DSH 发起提问；其它话原样送进 DSH。
 - **「上一个」的记录**：进程内存里每个智能体一个栈，最多 10 条；重启 DSH 后清空（会话本身仍在 DSH 里，可在控制台「回答来源」里手动绑定）。
 - **怎么验收**：`node --test test/topic-commands.test.mjs`（识别边界、换话题后返回、无历史时的应答、失败不抛错、`wrap` 的放行与拦截）；真机上连续说「换个话题」→ 问一个只有旧会话才知道的问题 →「回到刚才的话题」→ 再问同一个问题。
+
+## 10. 语音审批：念出操作内容，敏感操作要求明确许可（2026-12-08）
+
+- **是什么**：语音发起的一轮弹出审批卡时，手表念出「将要执行什么」，并按是否敏感决定许可用语的宽严。
+- **入口**：`src/voice/approval-speech.js`（`classifyApprovalAnswer`、`isSensitiveTool`、`describeToolCall`）；`src/host-session.js` 的 `setToolCallWatcher`（所有会话的 `tool/call` 事件）；`index.js` 的审批应答器（按 `callId` 从最近 30 条工具调用里找回参数）；`VoiceSession.askApproval({ text, timeoutMs, strict })`。
+- **数据来源**：宿主 `approval/request` 只带 `callId`、`toolName`、`reason`，没有参数；参数来自同一会话的 `tool/call` 会话事件（`{ callId, name, arguments }`，`arguments` 是 JSON 字符串）。找不到对应调用时**按敏感操作处理**。
+- **生效条件**：Bot 绑在一条有在线设备的会话上、这一轮由语音发起（见 `voiceSessionFor`）。
+- **判定规则**：先判拒绝（短句里出现拒绝词即拒绝）；允许必须是整句的许可用语；敏感操作（工具名是 bash / shell / terminal 等、删除类工具、命令里带高危片段）只认「允许 / 同意 / 批准 / 确认 / 执行吧 / yes / allow / approve / confirm / go ahead」；说不清再问一次，仍说不清返回 null 交回桌面。
+- **怎么验收**：`node --test test/approval.test.mjs`（判定边界、敏感判定、播报文案、桥的交还）。真机：让语音发起一次会执行命令的任务，手表应念出命令原文；回答「好的」不应放行，回答「允许」才放行。
+

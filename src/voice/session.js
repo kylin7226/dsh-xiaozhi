@@ -20,6 +20,7 @@ import { AudioPlayer, controlElement, Generation, KIND, audioFrame } from './ele
 import { EnergyVad } from './vad.js'
 import { OutputSegmenter } from './segmenter.js'
 import { EmotionFilter } from './emotion.js'
+import { classifyApprovalAnswer } from './approval-speech.js'
 import { withMemory, extractFact } from '../memory.js'
 import { MAX_TOOL_ROUNDS } from '../tools.js'
 import { DeviceMcpClient } from './device-mcp.js'
@@ -47,19 +48,11 @@ const KNOWN_EMOTIONS = new Set([
 ])
 
 /**
- * 语音审批回答的意图分类：**先判拒绝**（"不" 里常带 "行/要" 之类的字，先判允许会误放行）。
- * 返回 `allowed-once` / `rejected`，说不清就返回空串（交回桌面审批卡）。
+ * 语音审批回答的意图分类（2026-12-08 起由 `approval-speech.js` 实现）：
+ * **先判拒绝**；允许必须是整句的许可用语，敏感操作（`strict`）只认「允许/同意/批准/确认」；
+ * 说不清返回空串（交回桌面审批卡）。
  */
-const APPROVAL_ALLOW = /(允许|同意|可以|确认|好的|好|行|没问题|对|嗯|yes|ok|allow|sure)/i
-const APPROVAL_DENY = /(拒绝|不行|不对|不好|不要|不可以|不同意|不允许|否决|取消|别|不准|no|deny|reject|cancel)/i
-
-export function classifyApprovalAnswer(text) {
-  const value = String(text ?? '').trim()
-  if (!value) return ''
-  if (APPROVAL_DENY.test(value)) return 'rejected'
-  if (APPROVAL_ALLOW.test(value)) return 'allowed-once'
-  return ''
-}
+export { classifyApprovalAnswer } from './approval-speech.js'
 
 const CN_DIGITS = { 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9, 十: 10 }
 
@@ -509,7 +502,7 @@ export class VoiceSession {
    * 这里不复用 `#answer`：审批发生在会话的同一轮内部，`#answer` 正卡在等待
    * 会话的生成器上；再开一轮会把上下文弄乱。
    */
-  async askApproval({ text, timeoutMs = 12_000 } = {}) {
+  async askApproval({ text, timeoutMs = 12_000, strict = false } = {}) {
     if (this.closed) return null
     const prompt = String(text ?? '').trim()
     if (!prompt) return null
@@ -523,9 +516,24 @@ export class VoiceSession {
       return null
     }
     if (this.closed) return null
-    const answer = await this.#listenOnce(timeoutMs, 'approval')
+    let answer = await this.#listenOnce(timeoutMs, 'approval')
     if (this.closed) return null
-    const outcome = classifyApprovalAnswer(answer)
+    let outcome = classifyApprovalAnswer(answer, { strict })
+    // 判定收紧后，说了一句别的话（没听清、带了口头语）值得再问一次；
+    // 仍然说不清才交回桌面。已经识别为允许或拒绝的不再追问。
+    if (!outcome && String(answer).trim()) {
+      trace('approval.retry', { device: this.deviceId, text: String(answer).slice(0, 60) })
+      const again = await this.speak('我没听清。请说允许，或者拒绝。').then(
+        () => this.player.whenDrained(),
+        () => false,
+      )
+      if (this.closed) return null
+      if (again !== false) {
+        answer = await this.#listenOnce(timeoutMs, 'approval')
+        if (this.closed) return null
+        outcome = classifyApprovalAnswer(answer, { strict })
+      }
+    }
     if (!outcome) {
       trace('approval.retry', { device: this.deviceId, text: String(answer).slice(0, 60) })
       this.#sendAlert({ status: '需要确认', message: '请说“允许”或“拒绝”，或者在电脑上处理' })

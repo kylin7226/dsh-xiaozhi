@@ -44,6 +44,7 @@ import { createDshSessionLlm } from './src/voice/adapters/dsh-session.js'
 import { createFamilyLlm } from './src/voice/adapters/family.js'
 import { createSpeechSummarizer, DEFAULT_SUMMARY_PROMPT } from './src/voice/spoken-summary.js'
 import { createTopicCommands } from './src/voice/topic-commands.js'
+import { describeToolCall, isSensitiveTool } from './src/voice/approval-speech.js'
 import { probeAsr } from './src/voice/asr-probe.js'
 import { hostProviderIssue } from './src/voice/host-provider.js'
 import { createOpusStreamEncoder, encodePcmToOpus, probeFfmpeg, UplinkDecoder } from './src/voice/codec.js'
@@ -741,14 +742,36 @@ export function apply(ctx, config = {}) {
     return live.find((item) => item.state === 'thinking' || item.state === 'speaking') ?? null
   }
 
+  // 每条会话最近收到的工具调用（语音审批按 callId 在这里找回参数）；每条会话只留最近 30 条。
+  const recentToolCalls = new Map()
+  sessionBridge.setToolCallWatcher?.((sessionId, data) => {
+    const list = recentToolCalls.get(sessionId) ?? []
+    list.push({ callId: String(data.callId ?? ''), name: String(data.name ?? ''), arguments: String(data.arguments ?? '') })
+    while (list.length > 30) list.shift()
+    recentToolCalls.set(sessionId, list)
+  })
   sessionBridge.setApprovalAnswerer?.(async (request) => {
-    const voiceSession = voiceSessionFor(String(request?.agent?.session?.id ?? ''))
+    const sessionId = String(request?.agent?.session?.id ?? '')
+    const voiceSession = voiceSessionFor(sessionId)
     if (!voiceSession || typeof voiceSession.askApproval !== 'function') return null
     const reason = request.displayReason?.zh || request.displayReason?.en || request.reason || ''
     const label = String(reason || `工具 ${request.toolName ?? ''}`).trim().slice(0, 120)
+    // 把「将要执行什么」念出来（2026-12-08）：按 callId 找回这条会话最近收到的工具调用，
+    // 用户听到的是「运行命令：rm -rf build」而不是笼统的「运行命令」。
+    const recent = recentToolCalls.get(sessionId) ?? []
+    const call =
+      (request.callId && recent.find((item) => item.callId === request.callId)) || recent.at(-1) || null
+    // 找不到对应的工具调用时按敏感操作处理：拿不准就要求明确说「允许」。
+    const sensitive = call ? isSensitiveTool(call.name, call.arguments) : true
+    const detail = call ? describeToolCall(call.name, call.arguments) : label
+    const text = sensitive
+      ? `需要你确认一项敏感操作：${detail}。确认请说允许，否则说拒绝。`
+      : `需要你确认：${detail}。可以说允许，或者拒绝。`
+    trace('approval.prompt', { device: voiceSession.deviceId, tool: call?.name ?? request.toolName ?? '', sensitive, detail })
     return voiceSession.askApproval({
-      text: `需要你确认：${label}。可以说允许，或者拒绝。`,
+      text,
       timeoutMs: resolved.voice.session.approvalTimeoutMs,
+      strict: sensitive,
     })
   })
 

@@ -34,3 +34,6 @@
 | 家庭模式改了成员，设备下一轮还是旧成员 | 控制台 `GET /state` 的 `devices[].familyMemberId` 已是新值 | 成员是每轮重新解析的，正常下一轮就生效；若仍不对，确认设备连的是这个插件实例（`session.build` 的 `familyMemberId` 是建连快照，只用于排障） |
 | 家庭模式的「回答来源」改了但设备没换后端 | `session.build` 的 `backend` 仍是旧值 | `backend` 是**建连时**装配的，改完要让设备重连（与音色/服务商一样）；成员切换不需要重连 |
 | `voice.log` 里 `session.build` 整条缺失（只有 llm 直连模式有） | 设备连接正常、能说话，但排障时找不到这次建连的音色/模型/候选链记录 | 2026-11-23 修：旧代码在 `voice.build` 里引用 `adaptersFor` 闭包内的 `summarize`，`session` 模式求值该三元表达式时抛 ReferenceError，被 trace 的 try/catch 吞掉，于是 `session.build` 从未写出（`llm` 模式因短路不受影响）。现在按 `voice.session.summary` + LLM provider 推算，不再引用闭包变量。**必须重启 DSH** 后才会写出 |
+| 说了「好的 / 行 / 可以」但审批没有放行 | `voice.log` 有 `approval.retry`，随后 `approval.timeout` 或没有 `approval.answer` | 2026-12-08 起允许必须是整句的许可用语；敏感操作（执行命令、删除类工具、带高危片段的命令）只认「允许 / 同意 / 批准 / 确认」。这是设计行为，防止「行，让我想想」这类话被当成批准 |
+| 手表念的审批内容是笼统的「工具 xxx」而不是具体命令 | `voice.log` 的 `approval.prompt` 里 `detail` 等于原因文案 | 没找到对应的 `tool/call` 事件（会话服务晚订阅、或这一轮不是语音发起），于是退回原因文案并按敏感操作处理；可刷新控制台确认会话绑定 |
+
