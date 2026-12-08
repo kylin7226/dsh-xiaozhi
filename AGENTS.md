@@ -32,7 +32,7 @@ src/agents.js            智能体存储/迁移/绑定
 src/settings.js          全局设置、服务商、密钥掩码
 src/voice/               语音管道：session、adapters、ASR/TTS、VAD、device-mcp
 src/mcp/                 外部 MCP（stdio/HTTP）与入站 MCP
-src/transport/         MQTT 客户端、UDP 音频、MQTT 控制通道（MQTT + UDP 传输）
+src/transport/          MQTT 客户端、UDP 音频、MQTT 控制通道（MQTT + UDP 传输）
 src/firmware.js          OTA 固件仓库
 src/client/**            控制台源码 → npm run build → client.js
 build.mjs                esbuild 构建脚本
