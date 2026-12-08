@@ -23,6 +23,7 @@ import { ROLE_PRESETS, rolePresetPrompt, matchRolePreset } from './rolePresets.j
       // 智能体级 TTS 服务商（2026-11-14）：空 = 跟随全局主用；否则从「已配置的主用/备用」
       // 里挑一条，音色下拉随之切到该厂商的清单。
       const [draftTtsProvider, setDraftTtsProvider] = useState(agent.overrides?.ttsProvider ?? '');
+      const [draftSpeakerId, setDraftSpeakerId] = useState(agent.overrides?.speakerId ?? '');
       // 输出语种：空 = 跟随音色（用全局默认，不在这个智能体上覆盖）。
       const [draftLanguage, setDraftLanguage] = useState(agent.overrides?.language ?? '');
       const [saving, setSaving] = useState(false);
@@ -143,6 +144,7 @@ import { ROLE_PRESETS, rolePresetPrompt, matchRolePreset } from './rolePresets.j
               voice: draftVoice,
               // 空 = 跟随全局主用；非空 = 从全局已配置的主用/备用里挑一条（服务端校验）。
               ttsProvider: draftTtsProvider,
+              speakerId: draftSpeakerId,
               language: draftLanguage,
               model: draftModel,
               // 空 = 跟随全局；backend=session 时 sessionId 空 = 首次连接自动建。
@@ -231,6 +233,18 @@ import { ROLE_PRESETS, rolePresetPrompt, matchRolePreset } from './rolePresets.j
             h('label', null, t('voice')),
             h(PillSelect, { value: draftVoice, ariaLabel: t('voice'), options: voiceOptions, onChange: setDraftVoice }),
             voiceHint ? h('span', { className: 'note' }, voiceHint) : null
+          ),
+          h('div', { className: 'xz-field' },
+            h('label', null, t('speakerId')),
+            h('input', {
+              className: 'xz-input',
+              value: draftSpeakerId,
+              maxLength: 80,
+              placeholder: t('speakerIdPlaceholder'),
+              'aria-label': t('speakerId'),
+              onChange: (event) => setDraftSpeakerId(event.target.value)
+            }),
+            h('span', { className: 'note' }, t('speakerIdHint'))
           ),
           h('div', { className: 'xz-field' },
             h('label', null, t('outputLanguage')),

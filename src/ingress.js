@@ -445,6 +445,7 @@ export function createIngress({ config, store, hub, logger, inboundMcp, pending,
           createDecoder: config.voice.createDecoder,
           encodeSpeech: config.voice.encodeSpeech,
           createStreamEncoder: config.voice.createStreamEncoder,
+          identifySpeaker: config.voice.identifySpeaker?.(session.deviceId) ?? null,
           onClose: () => {
             if (connection.isOpen) connection.close(CLOSE_CODE.normal, 'exit intent')
           },

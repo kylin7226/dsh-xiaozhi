@@ -175,8 +175,12 @@ export class VoiceSession {
     createStreamEncoder,
     onClose = null,
     clock = () => Date.now(),
+    // 声纹识别钩子（2026-12-08）：一句话说完后调用，拿到这句话的 16k 单声道 PCM。
+    // 返回前会先等它（最多 identifySpeakerTimeoutMs），所以识别出的说话人能作用到这一句的回答。
+    identifySpeaker = null,
   }) {
     this.deviceId = deviceId
+    this.identifySpeaker = typeof identifySpeaker === 'function' ? identifySpeaker : null
     // 记忆按智能体走（2026-11-08）：同一智能体的多台设备共用一份记忆；
     // 历史对话仍按设备落盘（每台设备的音频/消息互不混淆）。缺省回落到设备键，
     // 兼容还没迁移的老数据。
@@ -693,8 +697,8 @@ export class VoiceSession {
       sumSq: 0,
       sampleCount: 0,
       peak: 0,
-      // dumpPcm 或历史音频任一开启都要留 PCM：前者排障，后者每轮落 WAV。
-      pcm: this.dumpPcm || this.historyAudio ? [] : null,
+      // dumpPcm、历史音频、声纹识别任一开启都要留 PCM：前者排障，中者每轮落 WAV，后者送去识别说话人。
+      pcm: this.dumpPcm || this.historyAudio || this.identifySpeaker ? [] : null,
       pcmBytes: 0,
     }
   }
@@ -839,6 +843,30 @@ export class VoiceSession {
     }
   }
 
+  /**
+   * 声纹识别（2026-12-08）：把这句话的录音交给外部服务，判断「现在是谁在说话」。
+   * 识别是锦上添花：失败、超时都不影响回答，最多只让这一句多等一小会儿。
+   */
+  async #identifySpeaker(utterance) {
+     if (!this.identifySpeaker || !utterance?.pcm?.length) return
+     const pcm = Buffer.concat(utterance.pcm)
+     const budget = Number(this.config.identifySpeakerTimeoutMs) > 0 ? Number(this.config.identifySpeakerTimeoutMs) : 2_500
+     let timer = null
+     try {
+       await Promise.race([
+         Promise.resolve().then(() => this.identifySpeaker(pcm)),
+         new Promise((resolve) => {
+           timer = setTimeout(resolve, budget)
+           timer.unref?.()
+         }),
+       ])
+     } catch (error) {
+       this.logger.warn?.(`dsh-xiaozhi: 声纹识别钩子出错: ${error?.message ?? error}`)
+     } finally {
+       if (timer) clearTimeout(timer)
+     }
+   }
+
   #uplinkStats(utterance) {
     const samples = utterance.sampleCount
     const rms = samples > 0 ? Math.sqrt(utterance.sumSq / samples) / 32_768 : 0
@@ -970,6 +998,7 @@ export class VoiceSession {
     this.logger.info?.(`dsh-xiaozhi: heared "${text}" (${trigger})`)
     trace('asr.result', { device: this.deviceId, trigger, ms: this.clock() - startedAt, ...stats, text: text.slice(0, 120) })
     await dumpWav()
+    await this.#identifySpeaker(utterance)
     // 语音审批/结构化提问：这次识别不是新对话，交给 #settleListen 后直接返回。
     if (this.#settleListen(text)) {
       this.sink.sendJson({ type: 'stt', text })

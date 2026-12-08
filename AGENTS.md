@@ -99,6 +99,7 @@ node --check client.js
 | `docs/family-backend.md` | 回答来源走 dsh-family（`backend=family`，M1 融合契约与验收） |
 | `docs/protocol.md` | 对话链路、判停、mDNS |
 | `docs/vision.md` | 拍照识物：固件约定、上传入口、看图模型、配置 |
+| `docs/speaker.md` | 声纹识别：外部服务约定、说话人路由、智能体级声纹 ID、配置 |
 | `docs/testing.md` | 服务端/端侧测试与探针 |
 | `docs/troubleshooting.md` | 联动排障表 |
 | `docs/current-state.md` | 当前边界、未定项、历史取舍 |

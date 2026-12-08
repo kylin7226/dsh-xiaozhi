@@ -265,6 +265,50 @@ test('the camera upload route accepts a known device with the right token and re
   }
 })
 
+test('an agent can be given a voiceprint id, and the same id cannot belong to two agents', async () => {
+  const harness = await startHarness()
+  try {
+    const created = await fetch(`${harness.controlBase}${CONTROL}/agents`, {
+      method: 'POST',
+      headers: controlHeaders(),
+      body: JSON.stringify({ name: '爸爸' }),
+    })
+    const first = (await created.json()).agent.id
+    const second = await fetch(`${harness.controlBase}${CONTROL}/agents`, {
+      method: 'POST',
+      headers: controlHeaders(),
+      body: JSON.stringify({ name: '妈妈' }),
+    })
+    const secondId = (await second.json()).agent.id
+
+    const saved = await fetch(`${harness.controlBase}${CONTROL}/agents/update`, {
+      method: 'POST',
+      headers: controlHeaders(),
+      body: JSON.stringify({ agentId: first, speakerId: 'dad' }),
+    })
+    assert.equal(saved.status, 200)
+    assert.equal(harness.agents.get(first).overrides.speakerId, 'dad')
+
+    const clash = await fetch(`${harness.controlBase}${CONTROL}/agents/update`, {
+      method: 'POST',
+      headers: controlHeaders(),
+      body: JSON.stringify({ agentId: secondId, speakerId: 'dad' }),
+    })
+    assert.equal(clash.status, 400)
+    assert.equal((await clash.json()).error.code, 'duplicate-speaker')
+
+    const cleared = await fetch(`${harness.controlBase}${CONTROL}/agents/update`, {
+      method: 'POST',
+      headers: controlHeaders(),
+      body: JSON.stringify({ agentId: first, speakerId: '' }),
+    })
+    assert.equal(cleared.status, 200)
+    assert.equal(harness.agents.get(first).overrides.speakerId, undefined, '空串表示删除覆盖')
+  } finally {
+    await harness.dispose()
+  }
+})
+
 test('a cold device registers itself and is told where to connect', async () => {
   const harness = await startHarness({
     endpoints: { lanWsUrl: '', wanWsUrl: 'wss://iot.example.com/xiaozhi/v1/', token: 'tk-1' },

@@ -46,6 +46,7 @@ import { createSpeechSummarizer, DEFAULT_SUMMARY_PROMPT } from './src/voice/spok
 import { createTopicCommands } from './src/voice/topic-commands.js'
 import { createAnnouncer } from './src/voice/announcer.js'
 import { createVisionExplainer } from './src/vision.js'
+import { createSpeakerRouter, createVoiceprintClient } from './src/voice/speaker.js'
 import { describeToolCall, isSensitiveTool } from './src/voice/approval-speech.js'
 import { probeAsr } from './src/voice/asr-probe.js'
 import { hostProviderIssue } from './src/voice/host-provider.js'
@@ -244,6 +245,24 @@ export function resolveConfig(config = {}) {
     maxBytes: positiveInteger(field(visionRaw, ['maxBytes', 'max_bytes'], 2_097_152), 2_097_152, { min: 65_536, max: 16_777_216 }),
     systemPrompt: text(visionRaw.systemPrompt ?? ''),
     enabled: Boolean(visionBaseUrl && text(visionRaw.model ?? '')),
+  }
+
+  // 声纹识别（2026-12-08）：外部声纹服务的地址；留空 = 不启用。
+  const speakerRaw = voiceRaw.speaker && typeof voiceRaw.speaker === 'object' ? voiceRaw.speaker : {}
+  const speakerBaseUrl = text(speakerRaw.baseUrl ?? speakerRaw.base_url ?? '')
+  const speaker = {
+    enabled: Boolean(speakerBaseUrl),
+    baseUrl: speakerBaseUrl,
+    apiKey: text(speakerRaw.apiKey ?? ''),
+    // 最低分数（服务自己也有内部门槛）；0 = 只要服务给出匹配就接受。
+    threshold: number(field(speakerRaw, ['threshold'], 0), 0),
+    // 识别结果在这段时间内继续生效（期间说的话都算同一个人）。
+    rememberMs: positiveInteger(field(speakerRaw, ['rememberMs', 'remember_ms'], 300_000), 300_000, { min: 10_000, max: 86_400_000 }),
+    // 短于此的录音不送去识别。
+    minAudioMs: positiveInteger(field(speakerRaw, ['minAudioMs', 'min_audio_ms'], 800), 800, { min: 200, max: 10_000 }),
+    timeoutMs: positiveInteger(field(speakerRaw, ['timeoutMs', 'timeout_ms'], 4_000), 4_000, { min: 500, max: 30_000 }),
+    // 回答前最多等识别多久；超时先回答，识别结果留给下一句。
+    identifyTimeoutMs: positiveInteger(field(speakerRaw, ['identifyTimeoutMs', 'identify_timeout_ms'], 2_500), 2_500, { min: 0, max: 15_000 }),
   }
 
   // The device-side gateway is a command whitelist, so its config must stay
@@ -517,6 +536,7 @@ export function resolveConfig(config = {}) {
       },
     },
     vision,
+    speaker,
   }
 }
 
@@ -656,8 +676,36 @@ export function apply(ctx, config = {}) {
    * 设备 → 智能体。迁移还没跑完、或 devices.json 被手改成没有 agentId 时，回落到设备上
    * 的旧字段——行为与升级前完全一致，不会因为「还没绑定」就丢掉人设/音色/记忆开关。
    */
+  // 声纹路由（2026-12-08）：设备上一次识别出的说话人对应的智能体。
+  // 没配声纹服务时为 null，agentOf 与原来完全一样。
+  let speakerRouter = null
+  if (resolved.speaker.enabled) {
+    try {
+      speakerRouter = createSpeakerRouter({
+        client: createVoiceprintClient({
+          baseUrl: resolved.speaker.baseUrl,
+          apiKey: resolved.speaker.apiKey,
+          timeoutMs: resolved.speaker.timeoutMs,
+        }),
+        speakers: () =>
+          agents
+            .list()
+            .map((agent) => ({ id: agent.id, speakerId: String(agent.overrides?.speakerId ?? '').trim() }))
+            .filter((agent) => agent.speakerId),
+        threshold: resolved.speaker.threshold,
+        rememberMs: resolved.speaker.rememberMs,
+        minAudioMs: resolved.speaker.minAudioMs,
+        logger,
+      })
+    } catch (error) {
+      logger.error?.(`dsh-xiaozhi: 声纹识别未启用（配置无效）: ${error.message}`)
+    }
+  }
   const agentOf = (device) => {
     if (!device) return null
+    // 听出是别人在说话时，这个人配置的智能体优先于设备绑定的那个。
+    const heard = speakerRouter && device.deviceId ? agents.get(speakerRouter.agentIdFor(device.deviceId)) : null
+    if (heard) return heard
     const bound = device.agentId ? agents.get(device.agentId) : null
     if (bound) return bound
     return {
@@ -980,6 +1028,8 @@ export function apply(ctx, config = {}) {
           // 2026-11-08 起配置在智能体上：key 必须带 agent.overrides，否则改完音色/模型后
           // 设备重连仍命中旧 adapter（旧版带的是 device.overrides，现在那只是回滚兜底）。
           const key = JSON.stringify([
+            // 说话人切换会换智能体：id 必须进 key（两个智能体的 overrides 可能完全一样）。
+            agentOf(device)?.id ?? '',
             backend,
             // 会话模式下适配器闭包里带着「哪个智能体的会话」：两个智能体即使 overrides
             // 一模一样，也不能共用同一个适配器，否则会把 A 的话送进 B 的会话。
@@ -1130,6 +1180,9 @@ export function apply(ctx, config = {}) {
           adapterCache.set(key, adapters)
           return adapters
         }
+        // 声纹识别钩子（2026-12-08）：每台设备一句话的录音送去识别说话人；没启用时为 null。
+        voice.identifySpeaker = (deviceId) =>
+          speakerRouter ? (pcm) => speakerRouter.identify(deviceId, pcm) : null
         voice.build = (device) => {
           const resolvedProfile = mergeDevice(deviceDefaults(), device)
           // 音色与资源族必须同代，否则火山回 55000000：回复只有字、没有声，
@@ -1234,10 +1287,44 @@ export function apply(ctx, config = {}) {
           adapters.memory = memory
           adapters.history = history
           adapters.tools = toolRegistry
+          // 「现在是谁在说话」可能在连接中途变化（声纹识别）：这里不让会话直接持有某一份适配器，
+          // 而是每次取用时按当前智能体解析（adaptersFor 自己带缓存，命中时没有额外开销）。
+          // 记忆与工具开关同理，跟着当前智能体走；历史仍按设备。
+          const live = {}
+          for (const name of ['llm', 'tts', 'asr']) {
+            Object.defineProperty(live, name, {
+              enumerable: true,
+              get: () => adaptersFor(resolvedProfile, device)[name],
+            })
+          }
+          Object.defineProperty(live, 'tools', {
+            enumerable: true,
+            get: () => toolRegistry,
+          })
+          Object.defineProperty(live, 'memory', { enumerable: true, get: () => memory })
+          Object.defineProperty(live, 'history', { enumerable: true, get: () => history })
           return {
             deviceId: device?.deviceId ?? '',
-            adapters,
+              adapters: live,
             config: {
+              identifySpeakerTimeoutMs: resolved.speaker.identifyTimeoutMs,
+              // 人设与记忆归属每轮重新取：说话人换了，人设和记忆也跟着换。
+              // （会话每轮都会把 systemPrompt 写进 LLM 提示词，所以读 getter 就能生效。）
+              get systemPrompt() {
+                if (delegateMode || backendFor(device) !== 'llm') return ''
+                const now = mergeDevice(deviceDefaults(), device)
+                return withShortReplies(
+                  withOutputLanguage(withClock(now.config.systemPrompt), now.config.tts.language ?? ''),
+                )
+              },
+              get memoryKey() {
+                return delegateMode || backendFor(device) !== 'llm'
+                  ? ''
+                  : agentOf(device)?.id ?? device?.deviceId ?? ''
+              },
+              get memoryEnabled() {
+                return delegateMode || backendFor(device) !== 'llm' ? false : agentOf(device)?.memoryEnabled !== false
+              },
               sampleRate: resolved.voice.sampleRate,
               frameMs: resolved.voice.frameMs,
               pacingMarginMs: resolved.voice.pacingMarginMs,
@@ -1245,15 +1332,13 @@ export function apply(ctx, config = {}) {
               language: resolvedProfile.config.asr.language,
               // 判停模式随会话下发：device 时以固件 listen stop 收口。
               vadMode: resolved.voice.vadMode,
-              // 每轮都会被 session 重新写进 LLM 的提示词（记忆拼在后面），必须是完整版本。
-              // 外部后端留空：提示词由对面装配（DSH preset / family 的角色卡）。
-              systemPrompt: sessionPrompt,
+              // 人设（systemPrompt）与记忆归属（memoryKey / memoryEnabled）见上面的 getter：
+              // 它们随「现在是谁在说话」变化，不能在建连时定死。
               // 外部后端自带工具与记忆：插件这边必须让路，否则两套工具表/两段记忆会互相打架。
-              toolsEnabled: delegateMode ? false : resolved.voice.toolsEnabled !== false,
-              memoryEnabled: delegateMode ? false : agentOf(device)?.memoryEnabled !== false,
               // 记忆按智能体存：同一智能体绑定的多台设备共用一份记忆；历史仍按设备落盘。
-              // 会话/家庭后端把记忆交给对面，这里留空，免得两套记忆各记一半。
-              memoryKey: delegateMode ? '' : agentOf(device)?.id ?? device?.deviceId ?? '',
+              get toolsEnabled() {
+                return delegateMode || backendFor(device) !== 'llm' ? false : resolved.voice.toolsEnabled !== false
+              },
               dumpPcm: resolved.voice.dumpPcm === true,
               // 历史对话每轮落 user/assistant 文本 + 两段 WAV；与 dumpPcm 解耦。
               historyAudio: resolved.voice.historyAudio !== false,

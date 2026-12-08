@@ -736,6 +736,9 @@ var DshXiaozhi = (() => {
     ttsProvider: "TTS \u670D\u52A1\u5546",
     ttsFollowGlobal: "\u8DDF\u968F\u5168\u5C40\u4E3B\u7528",
     ttsProviderHint: "\u9009\u4E2D\u8FD9\u5BB6\u4F5C\u4E3A\u8BE5\u667A\u80FD\u4F53\u7684 TTS \u670D\u52A1\u5546\uFF1B\u5176\u4F59\u5DF2\u914D\u7F6E\u670D\u52A1\u5546\u81EA\u52A8\u6309\u5168\u5C40\u5217\u8868\u987A\u5E8F\u964D\u7EA7\u3002\u6362\u670D\u52A1\u5546\u4F1A\u628A\u97F3\u8272\u91CD\u7F6E\u4E3A\u9ED8\u8BA4",
+    speakerId: "\u58F0\u7EB9 ID",
+    speakerIdPlaceholder: "\u5728\u58F0\u7EB9\u670D\u52A1\u91CC\u767B\u8BB0\u7684\u8BF4\u8BDD\u4EBA id\uFF0C\u7559\u7A7A\u4E0D\u542F\u7528",
+    speakerIdHint: "\u8BBE\u5907\u542C\u5230\u4F60\u7684\u58F0\u97F3\u65F6\uFF0C\u81EA\u52A8\u5207\u5230\u914D\u4E86\u8FD9\u4E2A\u58F0\u7EB9 ID \u7684\u667A\u80FD\u4F53\uFF1B\u9700\u8981\u5728\u5168\u5C40\u914D\u7F6E\u91CC\u542F\u7528\u58F0\u7EB9\u670D\u52A1\u3002",
     voiceCatalogBuiltin: "\u5185\u7F6E\u97F3\u8272\u6E05\u5355\uFF08\u6309\u5F53\u524D\u8D44\u6E90\u65CF\u8FC7\u6EE4\uFF0C\u4E0D\u4EE3\u8868\u8D26\u53F7\u5DF2\u5F00\u901A\uFF09",
     outputLanguage: "\u8F93\u51FA\u8BED\u79CD",
     languageFollow: "\u8DDF\u968F\u97F3\u8272",
@@ -1097,6 +1100,9 @@ var DshXiaozhi = (() => {
     ttsProvider: "TTS provider",
     ttsFollowGlobal: "Follow global primary",
     ttsProviderHint: "Picks which configured TTS provider this agent speaks with; the rest fall back in global list order. Switching resets the voice to its default",
+    speakerId: "Voiceprint ID",
+    speakerIdPlaceholder: "Speaker id registered with the voiceprint service; empty disables",
+    speakerIdHint: "When the device hears you, it switches to the agent with this voiceprint ID. Requires the voiceprint service to be configured.",
     voiceCatalogBuiltin: "Built-in voice list (filtered by resource family; not your enabled voices)",
     outputLanguage: "Output language",
     languageFollow: "Follow the voice",
@@ -2238,6 +2244,7 @@ var DshXiaozhi = (() => {
     const [draftPrompt, setDraftPrompt] = useState2(agent.overrides?.systemPrompt ?? "");
     const [draftVoice, setDraftVoice] = useState2(agent.overrides?.voice ?? "");
     const [draftTtsProvider, setDraftTtsProvider] = useState2(agent.overrides?.ttsProvider ?? "");
+    const [draftSpeakerId, setDraftSpeakerId] = useState2(agent.overrides?.speakerId ?? "");
     const [draftLanguage, setDraftLanguage] = useState2(agent.overrides?.language ?? "");
     const [saving, setSaving] = useState2(false);
     const [draftModel, setDraftModel] = useState2(agent.overrides?.model ?? "");
@@ -2325,6 +2332,7 @@ var DshXiaozhi = (() => {
             voice: draftVoice,
             // 空 = 跟随全局主用；非空 = 从全局已配置的主用/备用里挑一条（服务端校验）。
             ttsProvider: draftTtsProvider,
+            speakerId: draftSpeakerId,
             language: draftLanguage,
             model: draftModel,
             // 空 = 跟随全局；backend=session 时 sessionId 空 = 首次连接自动建。
@@ -2407,6 +2415,20 @@ var DshXiaozhi = (() => {
           h("label", null, t("voice")),
           h(PillSelect, { value: draftVoice, ariaLabel: t("voice"), options: voiceOptions, onChange: setDraftVoice }),
           voiceHint ? h("span", { className: "note" }, voiceHint) : null
+        ),
+        h(
+          "div",
+          { className: "xz-field" },
+          h("label", null, t("speakerId")),
+          h("input", {
+            className: "xz-input",
+            value: draftSpeakerId,
+            maxLength: 80,
+            placeholder: t("speakerIdPlaceholder"),
+            "aria-label": t("speakerId"),
+            onChange: (event) => setDraftSpeakerId(event.target.value)
+          }),
+          h("span", { className: "note" }, t("speakerIdHint"))
         ),
         h(
           "div",

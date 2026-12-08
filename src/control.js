@@ -250,6 +250,8 @@ export function createControlHandler({
     // 智能体级 TTS 服务商（2026-11-14）：必须是全局已配置的主用/备用之一（下面校验），
     // 空串 = 删掉覆盖、跟随全局主用。
     if (typeof body.ttsProvider === 'string') patch.ttsProvider = body.ttsProvider.trim().slice(0, 20)
+    // 声纹 id（2026-12-08）：在声纹服务里登记的说话人，用来按说话人切换智能体；空串 = 不启用。
+    if (typeof body.speakerId === 'string') patch.speakerId = body.speakerId.trim().slice(0, 80)
     // 语种会被拼进系统提示词，只放白名单值；不在名单里的一律当“跟随音色”。
     if (typeof body.language === 'string') patch.language = normalizeOutputLanguage(body.language)
     if (typeof body.model === 'string') patch.model = body.model.trim().slice(0, 120)
@@ -572,6 +574,17 @@ export function createControlHandler({
       }
       const overrides = overridePatchOf(body)
       if (hostProvider !== undefined) overrides.hostProvider = hostProvider
+      // 声纹 id 不能重复：两个智能体配同一个说话人，识别结果就无法决定交给谁。
+      const speakerId = String(overrides.speakerId ?? '').trim()
+      if (speakerId) {
+        const owner = agents
+          .list()
+          .find((item) => item.id !== agentId && String(item.overrides?.speakerId ?? '').trim() === speakerId)
+        if (owner) {
+          sendJson(res, 400, { error: { code: 'duplicate-speaker', message: `声纹 id 已被智能体「${owner.name}」使用` } })
+          return
+        }
+      }
       // 智能体级 TTS 服务商：只允许选「已经配置过凭据」的主用/备用。否则会先落盘、
       // 等设备连上才在构建期失败，表现为「设备一直聆听中」。
       const pinnedTts = overrides.ttsProvider
