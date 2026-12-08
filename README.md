@@ -567,7 +567,7 @@ TTS 段的全局配置只有「厂商 + 凭据」，音色（= TTS 模型族）�
 
 智能体「角色」页选「跟随音色」会删除该智能体的 `language` 覆盖、撤掉语种指令；如果只在 `cordis.patch.yml` 里写过默认语种，需要智能体上显式选一次别的值再选回来，才能覆盖掉它。
 
-实测（`node --test "test/*.test.mjs"`，365 项）：
+实测（`node --test "test/*.test.mjs"`，407 项）：
 
 | 指标 | 结果 | 条件 |
 |---|---|---|
@@ -635,7 +635,7 @@ npm run smoke    # 真实 React SSR 渲染主要页面 + slot 注册校验
 ## 测试
 
 ```powershell
-node --test "test/*.test.mjs"   # 365 项
+node --test "test/*.test.mjs"   # 407 项
 npm run build && npm run smoke  # 控制台构建 + 冒烟
 ```
 
