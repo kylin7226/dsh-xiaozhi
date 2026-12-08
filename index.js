@@ -45,6 +45,7 @@ import { createFamilyLlm } from './src/voice/adapters/family.js'
 import { createSpeechSummarizer, DEFAULT_SUMMARY_PROMPT } from './src/voice/spoken-summary.js'
 import { createTopicCommands } from './src/voice/topic-commands.js'
 import { createAnnouncer } from './src/voice/announcer.js'
+import { preferredLanAddress } from './src/network.js'
 import { createVisionExplainer } from './src/vision.js'
 import { createSpeakerRouter, createVoiceprintClient } from './src/voice/speaker.js'
 import { describeToolCall, isSensitiveTool } from './src/voice/approval-speech.js'
@@ -245,6 +246,35 @@ export function resolveConfig(config = {}) {
     maxBytes: positiveInteger(field(visionRaw, ['maxBytes', 'max_bytes'], 2_097_152), 2_097_152, { min: 65_536, max: 16_777_216 }),
     systemPrompt: text(visionRaw.systemPrompt ?? ''),
     enabled: Boolean(visionBaseUrl && text(visionRaw.model ?? '')),
+  }
+
+  // MQTT + UDP 传输（2026-12-08，三档）：给一个已有的 MQTT 服务地址即可启用；
+  // 留空 = 不启用，设备全部走 WebSocket。两个账号是分开的：
+  //   - username / password：**插件自己**连服务用的账号；
+  //   - deviceUsername / devicePassword：下发给**设备**的账号（经入网响应交给设备）。
+  const transportRaw = root.transport && typeof root.transport === 'object' ? root.transport : {}
+  const mqttRaw = transportRaw.mqtt && typeof transportRaw.mqtt === 'object' ? transportRaw.mqtt : {}
+  const mqttBrokerUrl = text(mqttRaw.brokerUrl ?? mqttRaw.broker_url ?? mqttRaw.url ?? '')
+  const topicPrefix = text(mqttRaw.topicPrefix ?? mqttRaw.topic_prefix ?? 'xiaozhi').replace(/[^A-Za-z0-9_-]/g, '') || 'xiaozhi'
+  const transport = {
+    mqtt: {
+      enabled: Boolean(mqttBrokerUrl),
+      brokerUrl: mqttBrokerUrl,
+      clientId: text(mqttRaw.clientId ?? mqttRaw.client_id ?? ''),
+      username: text(mqttRaw.username ?? ''),
+      password: text(mqttRaw.password ?? ''),
+      keepalive: positiveInteger(field(mqttRaw, ['keepalive', 'keepalive_s'], 60), 60, { min: 10, max: 600 }),
+      // UDP 音频端口；0 = 由系统分配（握手时会把实际端口告诉设备）。
+      udpPort: positiveInteger(field(mqttRaw, ['udpPort', 'udp_port'], 8888), 8888, { min: 0, max: 65_535 }),
+      // 握手里告诉设备的本机地址；留空 = 自动取第一个局域网地址（apply 里补）。
+      advertiseHost: text(mqttRaw.advertiseHost ?? mqttRaw.advertise_host ?? ''),
+      // 入网响应里给设备的 MQTT 地址；留空 = 与 brokerUrl 相同的主机与端口。
+      deviceEndpoint: text(mqttRaw.deviceEndpoint ?? mqttRaw.device_endpoint ?? ''),
+      deviceUsername: text(mqttRaw.deviceUsername ?? mqttRaw.device_username ?? ''),
+      devicePassword: text(mqttRaw.devicePassword ?? mqttRaw.device_password ?? ''),
+      deviceKeepalive: positiveInteger(field(mqttRaw, ['deviceKeepalive', 'device_keepalive'], 240), 240, { min: 30, max: 1_800 }),
+      topicPrefix,
+    },
   }
 
   // 声纹识别（2026-12-08）：外部声纹服务的地址；留空 = 不启用。
@@ -537,6 +567,7 @@ export function resolveConfig(config = {}) {
     },
     vision,
     speaker,
+    transport,
   }
 }
 
@@ -554,6 +585,11 @@ export function apply(ctx, config = {}) {
   // DSH 自己的模型厂商注册表：本插件不再保存 API Key，直接复用。
   const hostLlm = typeof ctx.get === 'function' ? ctx.get('llm') : undefined
   const resolved = resolveConfig(config)
+  // MQTT 握手里要告诉设备「UDP 服务在哪」：没显式配置时取本机第一个局域网地址。
+  if (resolved.transport.mqtt.enabled && !resolved.transport.mqtt.advertiseHost) {
+    resolved.transport.mqtt.advertiseHost = preferredLanAddress() || '127.0.0.1'
+    logger.info?.(`dsh-xiaozhi: mqtt/udp will be advertised at ${resolved.transport.mqtt.advertiseHost}`)
+  }
   // 拍照识物的看图客户端（配置完整才建；建失败只记日志，不影响设备接入）。
   let visionExplainer = null
   if (resolved.vision.enabled) {
@@ -882,6 +918,10 @@ export function apply(ctx, config = {}) {
       }
     },
   })
+  // 设备入口建好后才有 presenceFor（MQTT 待机设备在这里才算「能收到消息」）；建好之前只认通话中的会话。
+  let ingressRef = { presenceFor: (deviceId) => hub.get(deviceId) }
+  const ingressPresence = (device) => ingressRef.presenceFor(device.deviceId ?? device)
+
   // 主动播报：会话里不是语音发起的一轮结束时，向在线设备念结果（配置 voice.session.announce）。
   const announceSummarizer = (() => {
     if (resolved.voice.session.announce !== 'summary' || resolved.voice.session.summary === false) return null
@@ -914,7 +954,7 @@ export function apply(ctx, config = {}) {
         return (pinned || sessionBindings.get(candidate.id)) === sessionId
       })
       if (!agent) return []
-      return store.listByAgent(agent.id).filter((device) => hub.get(device.deviceId))
+      return store.listByAgent(agent.id).filter((device) => ingressPresence(device))
     },
     agentNameOf: (sessionId) => {
       const agent = agents.list().find((candidate) => {
@@ -924,11 +964,12 @@ export function apply(ctx, config = {}) {
       return String(agent?.name ?? '').trim()
     },
     isVoiceTurn: (sessionId) => sessionBridge.takePromptOrigin(sessionId) === 'voice',
+    // 通话中的设备要空闲才播；MQTT 待机设备总是「空闲」（它只能在屏幕上收到提醒）。
     isIdle: (deviceId) => {
       const live = hub.get(deviceId)
-      return Boolean(live) && live.state !== 'thinking' && live.state !== 'speaking'
+      return live ? live.state !== 'thinking' && live.state !== 'speaking' : Boolean(ingressPresence(deviceId))
     },
-    speak: (deviceId, text) => hub.get(deviceId).voice.speak(text.slice(0, 500)),
+    speak: (deviceId, text) => ingressPresence(deviceId).voice.speak(text.slice(0, 500)),
     logger,
   })
   sessionBridge.setEventWatcher?.((sessionId, event) => announcer.observe(sessionId, event))
@@ -1387,7 +1428,9 @@ export function apply(ctx, config = {}) {
     pending,
     firmware,
   })
+  ingressRef = ingress
   const control = createControlHandler({
+    presenceFor: (deviceId) => ingress.presenceFor(deviceId),
     store,
     agents,
     hub,

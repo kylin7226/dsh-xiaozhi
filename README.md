@@ -115,6 +115,7 @@ Bot（配置单位）──overrides──> 生效配置 <──全局默认─�
   去 Markdown + 按句末截断（`voice.session.maxChars`）。
 - **过程不静默**：每次工具调用发 `% 工具名` 气泡（不朗读）并念一句进度；长任务按
   `voice.session.heartbeatMs` 念「还在处理」；摘要前念「我整理一下」。
+- **MQTT + UDP 传输（2026-12-08）**：配置一个已有的 MQTT 服务（`transport.mqtt.brokerUrl`）后，设备的控制消息走 MQTT、音频走 UDP，待机的设备也能收到屏幕提醒和重启命令。不配置时设备全部走 WebSocket。没有控制台界面，**真机未实测**，部署前请阅读安全模型。详见 [`docs/mqtt-udp.md`](./docs/mqtt-udp.md)。
 - **声纹识别，按说话人切换智能体（2026-12-08）**：给智能体配一个「声纹 ID」，并配置外部声纹服务（`voice.speaker.baseUrl`）后，设备听到谁说话，就由谁的智能体回答，人设、音色、DSH 会话都跟着换。声纹的登记走声纹服务自己的接口。**真机未实测**。详见 [`docs/speaker.md`](./docs/speaker.md)。
 - **拍照识物（2026-12-08）**：带摄像头的设备可以拍照并让模型描述照片。配置 `voice.vision`（OpenAI 兼容的看图服务地址与模型）即可启用；设备通过 MCP 拿到上传地址，照片与问题以表单上传，解释文本作为工具结果返回。只在 Bot 的回答来源是「直连模型」时生效，**真机未实测**。详见 [`docs/vision.md`](./docs/vision.md)。
 - **不是语音发起的一轮也会播报（2026-12-08）**：定时提醒到点、或桌面端/后台任务把结果写进这个 Bot 的会话时，如果它的设备在线且空闲，会念「{Bot 名}有新消息：{摘要}」。`voice.session.announce` 可设为 `summary`（默认）/ `notice`（只提醒不念内容）/ `off`。设备离线时无法播报（待机时没有常驻连接）。详见 [`docs/dsh-session-backend.md` §11](./docs/dsh-session-backend.md)。
@@ -567,7 +568,7 @@ TTS 段的全局配置只有「厂商 + 凭据」，音色（= TTS 模型族）�
 
 智能体「角色」页选「跟随音色」会删除该智能体的 `language` 覆盖、撤掉语种指令；如果只在 `cordis.patch.yml` 里写过默认语种，需要智能体上显式选一次别的值再选回来，才能覆盖掉它。
 
-实测（`node --test "test/*.test.mjs"`，407 项）：
+实测（`node --test "test/*.test.mjs"`，423 项）：
 
 | 指标 | 结果 | 条件 |
 |---|---|---|
@@ -635,7 +636,7 @@ npm run smoke    # 真实 React SSR 渲染主要页面 + slot 注册校验
 ## 测试
 
 ```powershell
-node --test "test/*.test.mjs"   # 407 项
+node --test "test/*.test.mjs"   # 423 项
 npm run build && npm run smoke  # 控制台构建 + 冒烟
 ```
 

@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
+import { createCipheriv, randomUUID } from 'node:crypto'
 import { createServer } from 'node:http'
-import { randomUUID } from 'node:crypto'
+import net from 'node:net'
+import dgram from 'node:dgram'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -91,7 +93,7 @@ async function startHarness(overrides = {}, { inboundMcp } = {}) {
   const gatewayRef = { current: createGateway({ config: config.gateway, logger: silent }) }
   const firmware = createFirmwareStore({ dir: join(dir, 'firmware'), logger: silent })
   firmware.load()
-  const ingress = createIngress({ config: { ...config, gatewayRef }, store, hub, logger: silent, inboundMcp, pending, firmware })
+  const ingress = createIngress({ config: { ...config, gatewayRef }, store, hub, logger: process.env.XZ_TEST_LOG ? { info: (m) => process.stderr.write(`INFO ${m}\n`), warn: (m) => process.stderr.write(`WARN ${m}\n`), error: (m) => process.stderr.write(`ERR ${m}\n`) } : silent, inboundMcp, pending, firmware })
   await ingress.listen()
   const port = ingress.server.address().port
   const base = `http://127.0.0.1:${port}`
@@ -105,6 +107,7 @@ async function startHarness(overrides = {}, { inboundMcp } = {}) {
     hub,
     config,
     gatewayRef,
+    presenceFor: (deviceId) => ingress.presenceFor(deviceId),
     pending,
     firmware,
     defaults: { systemPrompt: '默认人设', silenceMs: 400 },
@@ -306,6 +309,229 @@ test('an agent can be given a voiceprint id, and the same id cannot belong to tw
     assert.equal(harness.agents.get(first).overrides.speakerId, undefined, '空串表示删除覆盖')
   } finally {
     await harness.dispose()
+  }
+})
+
+/** 极简 MQTT 服务端：按主题把 PUBLISH 转发给订阅了它的其它客户端（支持 `+` 通配）。 */
+async function startFakeBroker() {
+  const clients = new Set()
+  const server = net.createServer((socket) => {
+    const client = { socket, subscriptions: [] }
+    clients.add(client)
+    let buffer = Buffer.alloc(0)
+    socket.on('data', (chunk) => {
+      buffer = Buffer.concat([buffer, chunk])
+      for (;;) {
+        let offset = 1
+        let length = 0
+        let multiplier = 1
+        for (;;) {
+          if (offset >= buffer.length) return
+          const digit = buffer[offset]
+          length += (digit & 0x7f) * multiplier
+          offset += 1
+          if ((digit & 0x80) === 0) break
+          multiplier *= 128
+        }
+        if (buffer.length < offset + length) return
+        const type = buffer[0] >> 4
+        const flags = buffer[0] & 0x0f
+        const body = buffer.subarray(offset, offset + length)
+        buffer = buffer.subarray(offset + length)
+        if (type === 1) socket.write(Buffer.from([0x20, 0x02, 0x00, 0x00]))
+        else if (type === 8) {
+          const id = body.readUInt16BE(0)
+          const topicLength = body.readUInt16BE(2)
+          client.subscriptions.push(body.toString('utf8', 4, 4 + topicLength))
+          socket.write(Buffer.from([0x90, 0x03, body[0], body[1], 0x01]))
+        } else if (type === 3) {
+          const topicLength = body.readUInt16BE(0)
+          const topic = body.toString('utf8', 2, 2 + topicLength)
+          let start = 2 + topicLength
+          if (((flags >> 1) & 0x03) === 1) {
+            socket.write(Buffer.from([0x40, 0x02, body[start], body[start + 1]]))
+            start += 2
+          }
+          const payload = body.subarray(start)
+          for (const other of clients) {
+            if (other === client) continue
+            const hit = other.subscriptions.some((pattern) =>
+              pattern.split('/').every((level, index) => level === '+' || level === topic.split('/')[index]))
+            if (hit) {
+              const head = Buffer.from(topic)
+              // 剩余长度 = 主题名长度（2 字节）+ 主题名 + 正文；测试里的报文都短于 128 字节之外的情形用多字节长度。
+              const remaining = 2 + head.length + payload.length
+              const lengthBytes = []
+              let value = remaining
+              do {
+                let digit = value % 128
+                value = Math.floor(value / 128)
+                if (value > 0) digit |= 0x80
+                lengthBytes.push(digit)
+              } while (value > 0)
+              other.socket.write(Buffer.concat([Buffer.from([0x30, ...lengthBytes]), Buffer.from([0, head.length]), head, payload]))
+            }
+          }
+        }
+      }
+    })
+    socket.on('error', () => {})
+    socket.on('close', () => clients.delete(client))
+  })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  return {
+    port: server.address().port,
+    async close() {
+      for (const client of clients) client.socket.destroy()
+      await new Promise((resolve) => server.close(resolve))
+    },
+  }
+}
+
+/** 测试里的「设备」：用原始 MQTT 报文收发。 */
+function fakeMqttDevice(port) {
+  const socket = new net.Socket()
+  const queue = []
+  const waiting = []
+  let buffer = Buffer.alloc(0)
+  let onPacket = null
+  socket.connect(port, '127.0.0.1')
+  socket.on('data', (chunk) => {
+    buffer = Buffer.concat([buffer, chunk])
+    for (;;) {
+      if (buffer.length < 2) return
+      let offset = 1
+      let length = 0
+      let multiplier = 1
+      for (;;) {
+        if (offset >= buffer.length) return
+        const digit = buffer[offset]
+        length += (digit & 0x7f) * multiplier
+        offset += 1
+        if ((digit & 0x80) === 0) break
+        multiplier *= 128
+      }
+      if (buffer.length < offset + length) return
+      const type = buffer[0] >> 4
+      const body = buffer.subarray(offset, offset + length)
+      buffer = buffer.subarray(offset + length)
+      if (type === 3) {
+        const topicLength = body.readUInt16BE(0)
+        const payload = body.toString('utf8', 2 + topicLength)
+        if (waiting.length > 0) waiting.shift()(payload)
+        else queue.push(payload)
+      }
+    }
+  })
+  void onPacket
+  return {
+    connect(clientId) {
+      const id = Buffer.from(clientId)
+      socket.write(Buffer.from([0x10, id.length + 12, 0, 4, 0x4d, 0x51, 0x54, 0x54, 4, 2, 0, 60, 0, id.length, ...id]))
+    },
+    subscribe(topic) {
+      const t = Buffer.from(topic)
+      socket.write(Buffer.from([0x82, t.length + 5, 0, 1, 0, t.length, ...t, 1]))
+    },
+    publish(topic, payload) {
+      const t = Buffer.from(topic)
+      const p = Buffer.from(JSON.stringify(payload))
+      socket.write(Buffer.concat([Buffer.from([0x30, ...(() => {
+        // 剩余长度：低 7 位在前（最高位表示后面还有字节），高 7 位在后。
+        const total = t.length + 2 + p.length
+        return total > 127 ? [0x80 | (total % 128), Math.floor(total / 128)] : [total]
+      })(), 0, t.length]), t, p]))
+    },
+    next(timeoutMs = 3_000) {
+      if (queue.length > 0) return Promise.resolve(JSON.parse(queue.shift()))
+      return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('device timed out waiting for a message')), timeoutMs)
+        waiting.push((payload) => {
+          clearTimeout(timer)
+          resolve(JSON.parse(payload))
+        })
+      })
+    },
+    close: () => socket.destroy(),
+  }
+}
+
+test('with an MQTT broker, devices are given MQTT settings and reach the plugin over MQTT + UDP', async () => {
+  const broker = await startFakeBroker()
+  const harness = await startHarness({
+    onboarding: { autoProvision: false, maxDevices: 100 },
+    transport: { mqtt: { enabled: true, brokerUrl: `mqtt://127.0.0.1:${broker.port}`, udpPort: 0, advertiseHost: '127.0.0.1', deviceUsername: 'dev', devicePassword: 'dev-secret' } },
+  })
+  try {
+    await harness.agents.create({ name: '爸爸' })
+    await harness.pending.upsert({ deviceId: MAC, clientId: randomUUID(), ip: '192.168.1.9' })
+    const approved = await fetch(`${harness.controlBase}${CONTROL}/pending/approve`, {
+      method: 'POST',
+      headers: controlHeaders(),
+      body: JSON.stringify({ deviceId: MAC, agentId: harness.agents.list()[0].id }),
+    })
+    assert.equal(approved.status, 200)
+    assert.ok(harness.store.get(MAC), '设备已登记')
+    await new Promise((resolve) => setTimeout(resolve, 50))
+
+    // 入网响应给的是 MQTT 配置，而不是 WebSocket 地址。
+    const otaResponse = await ota(harness, { headers: { 'X-Real-IP': '192.168.1.9' } })
+    assert.equal(otaResponse.status, 200)
+    const body = await otaResponse.json()
+    assert.equal(body.websocket, undefined, '启用 MQTT 后不再下发 WebSocket 地址')
+    assert.equal(body.mqtt.endpoint, `127.0.0.1:${broker.port}`)
+    assert.equal(body.mqtt.username, 'dev')
+    assert.equal(body.mqtt.publish_topic, `xiaozhi/${encodeURIComponent(MAC)}/c2s`)
+    assert.equal(body.mqtt.subscribe_topic, `xiaozhi/${encodeURIComponent(MAC)}/s2c`)
+
+    // 设备用这份配置连上服务端。
+    const device = fakeMqttDevice(broker.port)
+    device.connect(body.mqtt.client_id)
+    device.subscribe(body.mqtt.subscribe_topic)
+    await new Promise((resolve) => setTimeout(resolve, 50))
+
+    // 待机时也能收到提醒（此时还没有打开音频通道）。
+    const notice = await controlPost(harness, '/devices/notify', { deviceId: MAC, message: '该吃药了' })
+    assert.equal(notice.status, 200)
+    const alert = await device.next()
+    assert.equal(alert.type, 'alert')
+    assert.equal(alert.message, '该吃药了')
+
+    // 打开音频通道：hello 的回复里带 UDP 地址、密钥与随机数。
+    device.publish(body.mqtt.publish_topic, { type: 'hello', version: 3, transport: 'udp', audio_params: { format: 'opus', sample_rate: 16_000, channels: 1, frame_duration: 60 } })
+    const hello = await device.next()
+    assert.equal(hello.type, 'hello')
+    assert.equal(hello.transport, 'udp')
+    assert.equal(hello.udp.server, '127.0.0.1')
+    assert.ok(hello.udp.port > 0)
+    assert.match(hello.udp.key, /^[0-9A-F]{32}$/)
+    assert.match(hello.udp.nonce, /^[0-9A-F]{32}$/)
+    assert.deepEqual(harness.ingress.mqtt().channelIds(), [MAC], '音频通道已打开')
+
+    // 设备发一帧音频（按固件格式加密），服务端能收下并把它交给语音会话。
+    const udp = dgram.createSocket('udp4')
+    await new Promise((resolve) => udp.bind(0, '127.0.0.1', resolve))
+    const channel = harness.ingress.debugUdpChannel(MAC)
+    assert.ok(channel, 'UDP 通道已打开')
+    const seen = []
+    channel.onPacket = (payload) => seen.push(payload.toString())
+    const key = Buffer.from(hello.udp.key, 'hex')
+    const nonce = Buffer.from(hello.udp.nonce, 'hex')
+    const frame = Buffer.from('opus-frame')
+    const header = Buffer.from(nonce)
+    header.writeUInt16BE(frame.length, 2)
+    header.writeUInt32BE(1, 8)
+    header.writeUInt32BE(1, 12)
+    const cipher = createCipheriv('aes-128-ctr', key, header)
+    udp.send(Buffer.concat([header, cipher.update(frame), cipher.final()]), hello.udp.port, '127.0.0.1')
+    await new Promise((resolve) => setTimeout(resolve, 80))
+    assert.deepEqual(seen, ['opus-frame'])
+
+    udp.close()
+    device.close()
+  } finally {
+    await harness.dispose()
+    await broker.close()
   }
 })
 

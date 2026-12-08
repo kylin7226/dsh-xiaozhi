@@ -18,6 +18,9 @@ import { createReadStream } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { clientIp, isPrivateAddress, readFirmwareVersion, readIdentity } from './identity.js'
 import { createVisionHandler } from './vision.js'
+import { createMqttClient } from './transport/mqtt-client.js'
+import { createUdpAudio } from './transport/udp-audio.js'
+import { createMqttBridge } from './transport/mqtt-bridge.js'
 import { DeviceStoreError } from './store.js'
 import { VoiceSession } from './voice/session.js'
 import { acceptUpgrade, CLOSE_CODE, rejectUpgrade, UpgradeRejection } from './ws.js'
@@ -113,6 +116,131 @@ export function createIngress({ config, store, hub, logger, inboundMcp, pending,
     const host = String(req.headers.host ?? '').trim()
     if (!host) return ''
     return `http://${host}${config.vision.path}`
+  }
+
+  /**
+   * 建一条语音会话（2026-12-08 抽出：WebSocket 与 MQTT+UDP 两条路径共用）。
+   * 调用方负责把返回的会话登记到连接表；语音管道起不来时返回 null，设备仍能连着。
+   */
+  function createVoiceFor({ deviceId, sessionId, sink, vision, onClose }) {
+    const device = store.get(deviceId)
+    const built = config.voice?.enabled ? config.voice.build?.(device) : null
+    if (!built) return null
+    let voice
+    try {
+      voice = new VoiceSession({
+        sink,
+        adapters: built.adapters,
+        config: visionHandler ? { ...built.config, vision } : built.config,
+        deviceId: built.deviceId || deviceId,
+        // 与控制台历史对话对齐：hello 下发给设备的 session_id 就是历史里的会话 id。
+        sessionId,
+        logger,
+        createDecoder: config.voice.createDecoder,
+        encodeSpeech: config.voice.encodeSpeech,
+        createStreamEncoder: config.voice.createStreamEncoder,
+        identifySpeaker: config.voice.identifySpeaker?.(deviceId) ?? null,
+        onClose,
+      })
+      voice.start()
+      logger.info?.(`dsh-xiaozhi: device ${deviceId} voice session ready`)
+      return voice
+    } catch (error) {
+      logger.error?.(`dsh-xiaozhi: voice pipeline failed to start: ${error.message}`)
+      voice?.close?.()
+      return null
+    }
+  }
+
+  /** 回给设备的 hello：声明的是**本服务端**下行的音频参数，不是回显设备上行的。 */
+  function helloReplyOf({ voice, audio, transport, sessionId, extra = {} }) {
+    const uplink = sanitizeAudioParams(audio)
+    const downlink = voice?.config
+      ? {
+          format: 'opus',
+          sample_rate: voice.config.sampleRate.downlink,
+          channels: 1,
+          frame_duration: voice.config.frameMs.downlink,
+        }
+      : uplink
+    return {
+      type: 'hello',
+      transport,
+      session_id: sessionId,
+      audio_params: downlink,
+      ...extra,
+    }
+  }
+
+  /**
+   * MQTT 控制通道 + UDP 音频（2026-12-08，三档）。没配置 MQTT 服务时为 null，
+   * 设备全部走 WebSocket，行为与之前完全一致。
+   */
+  const mqttConfig = config.transport?.mqtt && config.transport.mqtt.enabled ? config.transport.mqtt : null
+  let mqttBridge = null
+  let udpAudio = null
+  let mqttClient = null
+  // 设备入口的实际端口（配置为 0 时由系统分配，监听后才知道）。
+  const httpPortRef = { current: Number(config.port) > 0 ? Number(config.port) : 0 }
+  if (mqttConfig) {
+    try {
+      mqttClient = createMqttClient({
+        brokerUrl: mqttConfig.brokerUrl,
+        clientId: mqttConfig.clientId,
+        username: mqttConfig.username,
+        password: mqttConfig.password,
+        keepalive: mqttConfig.keepalive,
+        logger,
+      })
+      udpAudio = createUdpAudio({ port: mqttConfig.udpPort, logger })
+      const udpReady = udpAudio.listen()
+      mqttBridge = createMqttBridge({
+        client: mqttClient,
+        udp: udpAudio,
+        store,
+        hub,
+        prefix: mqttConfig.topicPrefix,
+        udpHost: mqttConfig.advertiseHost,
+        autoProvision: config.onboarding.autoProvision,
+        idleTimeoutMs: config.idleTimeoutMs,
+        pingIntervalMs: config.pingIntervalMs,
+        logger,
+        clock,
+        createVoice: ({ deviceId, sessionId, sink, onClose }) =>
+          createVoiceFor({
+            deviceId,
+            sessionId,
+            sink,
+            vision: visionHandler
+              ? { url: `http://${mqttConfig.advertiseHost}:${httpPortRef.current}${config.vision.path}`, token: String(config.endpoints?.token ?? '') }
+              : undefined,
+            onClose,
+          }),
+        helloReply: (args) => helloReplyOf(args),
+      })
+      // 先等 UDP 开始监听再连服务端：否则握手可能早于监听完成，把端口 0 告诉设备。
+      udpReady.then(
+        () => mqttClient.connect(),
+        (error) => logger.error?.(`dsh-xiaozhi: udp audio failed to listen: ${error.message}`),
+      )
+      logger.info?.(`dsh-xiaozhi: mqtt transport enabled (broker ${mqttConfig.brokerUrl}, udp ${mqttConfig.udpPort})`)
+    } catch (error) {
+      logger.error?.(`dsh-xiaozhi: mqtt transport not started: ${error.message}`)
+      mqttBridge = null
+      udpAudio = null
+      mqttClient = null
+    }
+  }
+  function advertiseHost() {
+    return mqttConfig?.advertiseHost || '127.0.0.1'
+  }
+  function mqttDeviceConfig(deviceId) {
+    return mqttBridge?.deviceConfig(deviceId, {
+      endpoint: mqttConfig.deviceEndpoint || mqttConfig.brokerUrl.replace(/^[a-z]+:\/\//i, ''),
+      username: mqttConfig.deviceUsername,
+      password: mqttConfig.devicePassword,
+      keepalive: mqttConfig.deviceKeepalive,
+    }) ?? null
   }
 
   /**
@@ -281,8 +409,10 @@ export function createIngress({ config, store, hub, logger, inboundMcp, pending,
     // No activation block: this server is the operator's own, and the device is
     // onboarded by being pointed at it. Returning `activation` here would put the
     // watch into the cloud console flow, which does not exist on a LAN.
+    // 传输方式由这里决定（2026-12-08）：固件看到 `mqtt` 段就用 MQTT，否则才用 `websocket` 段。
+    const mqtt = mqttBridge ? mqttDeviceConfig(identity.deviceId) : null
     sendJson(res, 200, {
-      websocket: { url: endpoint.url, token: config.endpoints.token },
+      ...(mqtt ? { mqtt } : { websocket: { url: endpoint.url, token: config.endpoints.token } }),
       server_time: { timestamp: now, timezone_offset: config.timezoneOffset },
       activation: null,
       // 固件升级通道（2026-11-16）：控制台上传 .bin 后这里给设备绝对下载地址；
@@ -597,6 +727,9 @@ export function createIngress({ config, store, hub, logger, inboundMcp, pending,
         autoProvision: config.onboarding.autoProvision,
         gateway: config.gatewayRef?.current ? config.gatewayRef.current.describe() : { enabled: false },
         voice: Boolean(config.voice?.enabled && config.voice.build),
+        mqtt: mqttBridge
+          ? { enabled: true, connected: Boolean(mqttClient?.connected), udpPort: udpAudio?.port ?? 0, channels: mqttBridge.channelIds().length }
+          : { enabled: false },
       })
       return
     }
@@ -647,6 +780,13 @@ export function createIngress({ config, store, hub, logger, inboundMcp, pending,
     server,
     ready,
     stats: () => ({ devices: store.size, connections: hub.size, uptimeMs: clock() - startedAt }),
+    /** 某台设备「能收消息」的对象：通话中的会话优先，其次 MQTT 待机设备；都没有返回 null。 */
+    presenceFor(deviceId) {
+      return hub.get(deviceId) ?? mqttBridge?.presence(deviceId) ?? null
+    },
+    mqtt: () => mqttBridge,
+    /** 某台设备在 MQTT 传输下的 UDP 音频通道（调试与测试用）。 */
+    debugUdpChannel: (deviceId) => mqttBridge?.channelOf(deviceId)?.udp ?? null,
     listen() {
       return new Promise((resolve, reject) => {
         const onError = (error) => {
@@ -655,6 +795,7 @@ export function createIngress({ config, store, hub, logger, inboundMcp, pending,
         }
         const onListening = () => {
           server.off('error', onError)
+          httpPortRef.current = server.address().port
           resolve()
         }
         server.once('error', onError)
@@ -663,6 +804,9 @@ export function createIngress({ config, store, hub, logger, inboundMcp, pending,
       })
     },
     async close() {
+      mqttBridge?.close()
+      mqttClient?.end()
+      udpAudio?.closeAll()
       for (const session of sessions.values()) {
         try {
           session.evict('server shutting down', CLOSE_CODE.goingAway)

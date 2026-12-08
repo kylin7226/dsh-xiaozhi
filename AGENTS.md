@@ -32,6 +32,7 @@ src/agents.js            智能体存储/迁移/绑定
 src/settings.js          全局设置、服务商、密钥掩码
 src/voice/               语音管道：session、adapters、ASR/TTS、VAD、device-mcp
 src/mcp/                 外部 MCP（stdio/HTTP）与入站 MCP
+src/transport/         MQTT 客户端、UDP 音频、MQTT 控制通道（MQTT + UDP 传输）
 src/firmware.js          OTA 固件仓库
 src/client/**            控制台源码 → npm run build → client.js
 build.mjs                esbuild 构建脚本
@@ -56,7 +57,7 @@ systemmap/overview.md    代码级认知地图
 ## 4. 命令与验证
 
 ```powershell
-node --test "test/*.test.mjs"   # 407 项
+node --test "test/*.test.mjs"   # 423 项
 npm run build
 npm run smoke
 node --check client.js
@@ -100,6 +101,7 @@ node --check client.js
 | `docs/protocol.md` | 对话链路、判停、mDNS |
 | `docs/vision.md` | 拍照识物：固件约定、上传入口、看图模型、配置 |
 | `docs/speaker.md` | 声纹识别：外部服务约定、说话人路由、智能体级声纹 ID、配置 |
+| `docs/mqtt-udp.md` | MQTT + UDP 传输：固件约定、配置、安全模型、限制 |
 | `docs/testing.md` | 服务端/端侧测试与探针 |
 | `docs/troubleshooting.md` | 联动排障表 |
 | `docs/current-state.md` | 当前边界、未定项、历史取舍 |

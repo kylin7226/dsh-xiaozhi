@@ -101,6 +101,8 @@ export function createControlHandler({
   probeLlm,
   probeProvider,
   crashGuard,
+  // 设备「能收到消息」的解析：通话中的会话，或 MQTT 上待机的设备（2026-12-08）。
+  presenceFor = (deviceId) => hub.get(deviceId),
   speechToText,
   textToSpeech,
   llm,
@@ -1455,7 +1457,7 @@ export function createControlHandler({
         sendJson(res, 400, { error: { code: 'message-required', message: '请输入提醒内容' } })
         return
       }
-      const session = hub.get(deviceId)
+      const session = presenceFor(deviceId)
       if (!session?.voice?.notify) {
         sendJson(res, 409, { error: { code: 'offline', message: '设备不在线' } })
         return
@@ -1475,7 +1477,7 @@ export function createControlHandler({
       const body = await readJson(req)
       const deviceId = deviceIdOf(body)
       const command = String(body.command ?? '').trim()
-      const session = hub.get(deviceId)
+      const session = presenceFor(deviceId)
       if (!session?.voice?.systemCommand) {
         sendJson(res, 409, { error: { code: 'offline', message: '设备不在线' } })
         return
