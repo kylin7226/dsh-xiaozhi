@@ -44,6 +44,7 @@ import { createDshSessionLlm } from './src/voice/adapters/dsh-session.js'
 import { createFamilyLlm } from './src/voice/adapters/family.js'
 import { createSpeechSummarizer, DEFAULT_SUMMARY_PROMPT } from './src/voice/spoken-summary.js'
 import { createTopicCommands } from './src/voice/topic-commands.js'
+import { createAnnouncer } from './src/voice/announcer.js'
 import { describeToolCall, isSensitiveTool } from './src/voice/approval-speech.js'
 import { probeAsr } from './src/voice/asr-probe.js'
 import { hostProviderIssue } from './src/voice/host-provider.js'
@@ -353,6 +354,12 @@ export function resolveConfig(config = {}) {
           8_000,
           { min: 1_000, max: 30_000 },
         ),
+        // 主动播报（2026-12-08）：不是语音发起的一轮结束时，向该 Bot 的在线设备念结果。
+        // summary = 念摘要；notice = 只提醒有新消息；off = 不播报。
+        announce: (() => {
+          const value = text(field(sessionRaw, ['announce'], 'summary'), 'summary')
+          return value === 'off' || value === 'notice' ? value : 'summary'
+        })(),
         // 过程播报：工具调用时念一句进度、长等待时心跳；设备气泡（% 工具名）始终发。
         progress: field(sessionRaw, ['progress'], true) !== false,
         progressMinIntervalMs: positiveInteger(
@@ -793,6 +800,57 @@ export function apply(ctx, config = {}) {
       }
     },
   })
+  // 主动播报：会话里不是语音发起的一轮结束时，向在线设备念结果（配置 voice.session.announce）。
+  const announceSummarizer = (() => {
+    if (resolved.voice.session.announce !== 'summary' || resolved.voice.session.summary === false) return null
+    const spec = resolved.voice.llm && typeof resolved.voice.llm === 'object' ? resolved.voice.llm : {}
+    const provider = String(spec.provider ?? '').trim()
+    if (!provider || provider === 'mock') return null
+    try {
+      const adapter = buildLlmAdapter(
+        { ...spec, maxTokens: Math.max(Number(spec.maxTokens) || 0, 300), temperature: 0.3 },
+        { systemPrompt: DEFAULT_SUMMARY_PROMPT, llm: hostLlm },
+      )
+      return createSpeechSummarizer({
+        adapter,
+        maxChars: resolved.voice.session.summaryMaxChars,
+        minInputChars: resolved.voice.session.summaryMinChars,
+        timeoutMs: resolved.voice.session.summaryTimeoutMs,
+        logger,
+      })
+    } catch (error) {
+      logger.warn?.(`dsh-xiaozhi: 主动播报的摘要器不可用，将回落到截断：${error.message}`)
+      return null
+    }
+  })()
+  const announcer = createAnnouncer({
+    mode: resolved.voice.session.announce,
+    summarize: announceSummarizer,
+    devicesForSession: (sessionId) => {
+      const agent = agents.list().find((candidate) => {
+        const pinned = String(candidate.overrides?.sessionId ?? '').trim()
+        return (pinned || sessionBindings.get(candidate.id)) === sessionId
+      })
+      if (!agent) return []
+      return store.listByAgent(agent.id).filter((device) => hub.get(device.deviceId))
+    },
+    agentNameOf: (sessionId) => {
+      const agent = agents.list().find((candidate) => {
+        const pinned = String(candidate.overrides?.sessionId ?? '').trim()
+        return (pinned || sessionBindings.get(candidate.id)) === sessionId
+      })
+      return String(agent?.name ?? '').trim()
+    },
+    isVoiceTurn: (sessionId) => sessionBridge.takePromptOrigin(sessionId) === 'voice',
+    isIdle: (deviceId) => {
+      const live = hub.get(deviceId)
+      return Boolean(live) && live.state !== 'thinking' && live.state !== 'speaking'
+    },
+    speak: (deviceId, text) => hub.get(deviceId).voice.speak(text.slice(0, 500)),
+    logger,
+  })
+  sessionBridge.setEventWatcher?.((sessionId, event) => announcer.observe(sessionId, event))
+
   // Runtime settings the console can change without a restart. They are layered
   // over the Loader config; empty values mean "keep what the config says".
   const settings = new SettingsStore({ file: join(resolved.dataRoot, 'settings.json'), logger })

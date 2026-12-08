@@ -312,7 +312,7 @@ export function createDshSessionLlm({
       const prefix = String(instruction ?? '').trim()
       // 默认原话直送（与文本框一致）；只有显式配置了 instruction 才加前缀。
       const text = prefix ? `${prefix}\n${userText}` : userText
-      await bridge.prompt({ sessionId: target, text, requestId, mode: 'queue' })
+      await bridge.prompt({ sessionId: target, text, requestId, mode: 'queue', origin: 'voice' })
       for (;;) {
         const item = await queue.next()
         if (item.type === 'text') {

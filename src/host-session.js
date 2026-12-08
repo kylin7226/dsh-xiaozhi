@@ -43,6 +43,9 @@ function usableController(controller) {
 export function createSessionBridge({ sessionController, getController, on, logger = {} } = {}) {
   const listeners = new Map()
   const toolCallWatchers = new Set()
+  let eventWatcher = null
+  // 最近一次 prompt 的来源（'voice' = 语音适配器发起），按会话记，回合结束时由观察者读取。
+  const promptOrigins = new Map()
   // 会话运行态：控制台要显示「这条 Bot 的会话现在有没有在跑」。`api-session/status`
   // 是全局事件（sessionId + running），比逐个订阅 agent/status 便宜；`agent/status`
   // 作为补充，覆盖宿主只发后者的情况。
@@ -65,6 +68,13 @@ export function createSessionBridge({ sessionController, getController, on, logg
     if (disposed || !sessionId) return
     // 工具调用的全局观察者（2026-12-08）：语音审批要把「将要执行什么」念给用户，
     // 而审批请求只带 callId 与工具名，参数要从这条事件里按 callId 找回来。
+    if (typeof eventWatcher === 'function') {
+      try {
+        eventWatcher(sessionId, event)
+      } catch (error) {
+        logger.warn?.(`dsh-xiaozhi: session event watcher failed: ${error?.message ?? error}`)
+      }
+    }
     if (event?.type === 'tool/call') {
       for (const watcher of [...toolCallWatchers]) {
         try {
@@ -169,6 +179,21 @@ export function createSessionBridge({ sessionController, getController, on, logg
       questionAnswerer = typeof handler === 'function' ? handler : null
     },
 
+    /** 订阅**所有**会话的所有落库事件（回调参数：sessionId、事件）。只保留一个观察者。 */
+    setEventWatcher(handler) {
+      eventWatcher = typeof handler === 'function' ? handler : null
+    },
+
+    /**
+     * 这条会话最近一次 prompt 是不是语音适配器发起的；读取后清空，
+     * 所以下一个回合（无论来源）都会被重新判断。
+     */
+    takePromptOrigin(sessionId) {
+      const origin = promptOrigins.get(String(sessionId ?? '')) ?? ''
+      promptOrigins.delete(String(sessionId ?? ''))
+      return origin
+    },
+
     /** 订阅所有会话的 `tool/call` 事件（回调参数：sessionId、事件 data）。 */
     setToolCallWatcher(handler) {
       toolCallWatchers.clear()
@@ -202,10 +227,11 @@ export function createSessionBridge({ sessionController, getController, on, logg
     },
 
     /** 把一句话送进会话。`mode` 只接受 queue / steer。 */
-    async prompt({ sessionId, text, requestId, mode = 'queue' } = {}) {
+    async prompt({ sessionId, text, requestId, mode = 'queue', origin = '' } = {}) {
       const controller = requireController()
       if (typeof sessionId !== 'string' || !sessionId) throw new Error('会话未绑定')
       if (typeof text !== 'string' || !text.trim()) throw new Error('没有可发送的文本')
+      if (origin) promptOrigins.set(sessionId, String(origin))
       await controller.prompt(
         {
           requestId: String(requestId ?? ''),
