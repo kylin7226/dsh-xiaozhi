@@ -265,8 +265,14 @@ import { HistoryDialog } from './HistoryDialog.js'
             await callApi('/devices/ota', { method: 'POST', body: { deviceId: device.deviceId, enabled: value === true } });
           } else if (action === 'disconnect') {
             await callApi('/devices/disconnect', { method: 'POST', body: { deviceId: device.deviceId } });
+          } else if (action === 'reboot') {
+            await callApi('/devices/system', { method: 'POST', body: { deviceId: device.deviceId, command: 'reboot' } });
+          } else if (action === 'notify') {
+            await callApi('/devices/notify', { method: 'POST', body: { deviceId: device.deviceId, message: value } });
           }
           await onChanged();
+          if (action === 'reboot') notify(t('deviceRebootOk'), 'ok');
+          if (action === 'notify') notify(t('deviceNotifyOk'), 'ok');
         } catch (error) {
           notify(`${t('actionFailed')}${error.message}`, 'bad');
         } finally {

@@ -692,6 +692,11 @@ var DshXiaozhi = (() => {
     agentModelHint: "\u53EA\u8986\u76D6\u6A21\u578B\u540D\uFF1B\u5382\u5546 / Key / \u7AEF\u70B9\u4ECD\u7528\u5168\u5C40\u8BBE\u7F6E",
     agentModelManual: "\u672A\u62C9\u5230\u6A21\u578B\u6E05\u5355\uFF0C\u53EF\u76F4\u63A5\u624B\u586B\u6A21\u578B\u540D",
     deviceConfigHint: "\u4FDD\u5B58\u540E\u5728\u8BE5\u667A\u80FD\u4F53\u7684\u8BBE\u5907\u4E0B\u6B21\u8FDE\u63A5\u751F\u6548",
+    deviceReboot: "\u91CD\u542F\u8BBE\u5907",
+    deviceRebootOk: "\u5DF2\u53D1\u9001\u91CD\u542F\u547D\u4EE4",
+    deviceNoticePlaceholder: "\u8F93\u5165\u8981\u5728\u8BBE\u5907\u5C4F\u5E55\u4E0A\u663E\u793A\u7684\u63D0\u9192",
+    deviceNotify: "\u53D1\u9001\u63D0\u9192",
+    deviceNotifyOk: "\u63D0\u9192\u5DF2\u53D1\u9001",
     modelFromApi: "\u4ECE\u5382\u5546\u63A5\u53E3\u62C9\u53D6\uFF08\u5148\u586B Key\uFF09",
     // 「复用 DSH 已配置的厂商」：不要求在插件里再配一遍 Key（2026-11-10）。
     hostProvider: "DSH \u5382\u5546",
@@ -1043,6 +1048,11 @@ var DshXiaozhi = (() => {
     agentModelHint: "Only overrides the model name; provider / key / endpoint stay global",
     agentModelManual: "No model list available; type the model id",
     deviceConfigHint: "Applies when this agent\u2019s devices next connect",
+    deviceReboot: "Reboot device",
+    deviceRebootOk: "Reboot command sent",
+    deviceNoticePlaceholder: "Type a notice to show on the device screen",
+    deviceNotify: "Send notice",
+    deviceNotifyOk: "Notice sent",
     modelFromApi: "Fetched from the vendor API (set the key first)",
     // "Reuse a provider already configured in DSH": no key to fill in here (2026-11-10).
     hostProvider: "DSH provider",
@@ -2724,6 +2734,41 @@ var DshXiaozhi = (() => {
       );
     };
     const targetName = agent.name || t("unnamed");
+    const [noticeText, setNoticeText] = useState2({});
+    const noticeBox = (device) => {
+      const id = device.deviceId;
+      const value = noticeText[id] || "";
+      const send = () => {
+        const text = value.trim();
+        if (!text) return;
+        onDeviceAction("notify", device, text).then(() => {
+          setNoticeText((prev) => ({ ...prev, [id]: "" }));
+        });
+      };
+      return h(
+        "div",
+        { className: "xz-device-notice", style: { display: "flex", alignItems: "center", gap: 8, width: "100%" } },
+        h("input", {
+          className: "xz-input",
+          style: { flex: 1, minWidth: 0 },
+          value,
+          maxLength: 120,
+          placeholder: t("deviceNoticePlaceholder"),
+          "aria-label": t("deviceNotify"),
+          disabled: busyId === id,
+          onChange: (event) => setNoticeText((prev) => ({ ...prev, [id]: event.target.value })),
+          onKeyDown: (event) => {
+            if (event.key === "Enter") send();
+          }
+        }),
+        h("button", {
+          type: "button",
+          className: "xz-btn",
+          disabled: busyId === id || !value.trim(),
+          onClick: send
+        }, t("deviceNotify"))
+      );
+    };
     return h(
       "div",
       { className: "xz-modal-mask", onClick: onClose },
@@ -2795,6 +2840,12 @@ var DshXiaozhi = (() => {
                   className: "xz-btn",
                   onClick: () => onDeviceAction("disconnect", device)
                 }, t("disconnect")) : null,
+                device.online ? h("button", {
+                  type: "button",
+                  className: "xz-btn",
+                  disabled: busyId === device.deviceId,
+                  onClick: () => onDeviceAction("reboot", device)
+                }, t("deviceReboot")) : null,
                 h("button", {
                   type: "button",
                   className: "xz-btn",
@@ -2806,6 +2857,7 @@ var DshXiaozhi = (() => {
                   onClick: () => onUnbind(device)
                 }, t("agentUnbind"))
               ),
+              device.online ? noticeBox(device) : null,
               toolsPanel(device)
             )
           ),
@@ -3396,8 +3448,14 @@ var DshXiaozhi = (() => {
           await callApi("/devices/ota", { method: "POST", body: { deviceId: device.deviceId, enabled: value === true } });
         } else if (action === "disconnect") {
           await callApi("/devices/disconnect", { method: "POST", body: { deviceId: device.deviceId } });
+        } else if (action === "reboot") {
+          await callApi("/devices/system", { method: "POST", body: { deviceId: device.deviceId, command: "reboot" } });
+        } else if (action === "notify") {
+          await callApi("/devices/notify", { method: "POST", body: { deviceId: device.deviceId, message: value } });
         }
         await onChanged();
+        if (action === "reboot") notify(t("deviceRebootOk"), "ok");
+        if (action === "notify") notify(t("deviceNotifyOk"), "ok");
       } catch (error) {
         notify(`${t("actionFailed")}${error.message}`, "bad");
       } finally {

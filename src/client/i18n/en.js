@@ -182,6 +182,11 @@
       agentModelHint: 'Only overrides the model name; provider / key / endpoint stay global',
       agentModelManual: 'No model list available; type the model id',
       deviceConfigHint: 'Applies when this agent’s devices next connect',
+      deviceReboot: 'Reboot device',
+      deviceRebootOk: 'Reboot command sent',
+      deviceNoticePlaceholder: 'Type a notice to show on the device screen',
+      deviceNotify: 'Send notice',
+      deviceNotifyOk: 'Notice sent',
       modelFromApi: 'Fetched from the vendor API (set the key first)',
       // "Reuse a provider already configured in DSH": no key to fill in here (2026-11-10).
       hostProvider: 'DSH provider',

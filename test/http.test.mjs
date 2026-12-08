@@ -176,6 +176,56 @@ async function gatewayCall(harness, path, { method = 'GET', token = TOKEN, body 
   return { status: response.status, text, json }
 }
 
+async function controlPost(harness, path, body, { csrf = true } = {}) {
+  const headers = { 'content-type': 'application/json' }
+  if (csrf) headers['x-dsh-xiaozhi'] = '1'
+  const response = await fetch(`${harness.controlBase}${CONTROL}${path}`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(body),
+  })
+  return { status: response.status, json: await response.json() }
+}
+
+test('device notice and system command reach an online device and are refused for an offline one', async () => {
+  const harness = await startHarness()
+  try {
+    const sent = []
+    harness.hub.register({
+      deviceId: MAC,
+      voice: {
+        notify: (payload) => {
+          sent.push(['notify', payload])
+          return true
+        },
+        systemCommand: (command) => {
+          sent.push(['system', command])
+          return true
+        },
+      },
+    })
+
+    const notice = await controlPost(harness, '/devices/notify', { deviceId: MAC, message: '该吃药了' })
+    assert.equal(notice.status, 200)
+    assert.equal(sent[0][0], 'notify')
+    assert.equal(sent[0][1].message, '该吃药了')
+    assert.equal(sent[0][1].status, '提醒', '未给标题时用默认标题')
+
+    const reboot = await controlPost(harness, '/devices/system', { deviceId: MAC, command: 'reboot' })
+    assert.equal(reboot.status, 200)
+    assert.deepEqual(sent[1], ['system', 'reboot'])
+
+    // 缺 CSRF 头、空内容、未知设备。
+    assert.equal((await controlPost(harness, '/devices/notify', { deviceId: MAC, message: 'x' }, { csrf: false })).status, 403)
+    assert.equal((await controlPost(harness, '/devices/notify', { deviceId: MAC, message: '  ' })).status, 400)
+    assert.equal((await controlPost(harness, '/devices/notify', { deviceId: 'AA:BB:CC:DD:EE:FF', message: 'x' })).status, 409)
+    assert.equal((await controlPost(harness, '/devices/system', { deviceId: 'AA:BB:CC:DD:EE:FF', command: 'reboot' })).status, 409)
+    assert.equal(sent.length, 2, '被拒绝的请求不应到达设备')
+  } finally {
+    await harness.dispose()
+  }
+})
+
 test('a cold device registers itself and is told where to connect', async () => {
   const harness = await startHarness({
     endpoints: { lanWsUrl: '', wanWsUrl: 'wss://iot.example.com/xiaozhi/v1/', token: 'tk-1' },

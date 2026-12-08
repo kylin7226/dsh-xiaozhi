@@ -32,6 +32,20 @@ import { join } from 'node:path'
 
 const PRE_ROLL_MS = 300
 
+/** 固件实现的系统命令（`application.cc` 的 `system` 分支目前只有重启）。 */
+const SYSTEM_COMMANDS = new Set(['reboot'])
+/**
+ * 提醒消息允许的表情名：小智表情资源包常用的那一组。
+ * **未逐一对照固件资源包核对**（2026-12-08 查询被限流）；固件源码已确认的是：
+ * 未知表情名不会报错，只是保持原来的表情；`neutral` 是所有资源包都有的兜底。
+ * 所以这里只做「白名单外的名字退回 neutral」，名单比固件窄时不会出错，只会少几种表情。
+ */
+const KNOWN_EMOTIONS = new Set([
+  'neutral', 'happy', 'laughing', 'funny', 'sad', 'angry', 'crying', 'loving', 'embarrassed',
+  'surprised', 'shocked', 'thinking', 'winking', 'cool', 'relax', 'delicious', 'kissy',
+  'confident', 'sleepy', 'silly', 'confused',
+])
+
 /**
  * 语音审批回答的意图分类：**先判拒绝**（"不" 里常带 "行/要" 之类的字，先判允许会误放行）。
  * 返回 `allowed-once` / `rejected`，说不清就返回空串（交回桌面审批卡）。
@@ -436,6 +450,33 @@ export class VoiceSession {
    * normal answer uses, without involving the LLM. Used by the console's
    * "inject message" action so announcements sound exactly like replies.
    */
+  /**
+   * 控制台提醒（2026-12-08）：向设备屏幕发一条 `alert`。固件会显示标题与正文、
+   * 切到对应表情，并播放一段振动提示音——所以它适合「有新消息」，不适合高频提示。
+   * @returns {boolean} 是否已发送
+   */
+  notify({ status = '提醒', message = '', emotion = 'neutral' } = {}) {
+    if (this.closed) return false
+    const text = String(message ?? '').trim()
+    if (!text) return false
+    if (!KNOWN_EMOTIONS.has(emotion)) emotion = 'neutral'
+    this.#sendAlert({ status, message: text, emotion })
+    return true
+  }
+
+  /**
+   * 固件支持的系统命令（`type:"system"`）。固件目前只实现 `reboot`；
+   * 其它命令会在发送前被拒绝，不会把未知指令发给设备。
+   */
+  systemCommand(command) {
+    if (this.closed) return false
+    const name = String(command ?? '').trim()
+    if (!SYSTEM_COMMANDS.has(name)) throw new Error(`不支持的系统命令：${name || '(空)'}`)
+    this.sink.sendJson({ type: 'system', command: name })
+    trace('system.send', { device: this.deviceId, command: name })
+    return true
+  }
+
   async speak(text) {
     if (this.closed) throw new Error('session is closed')
     const sentence = String(text ?? '').trim()

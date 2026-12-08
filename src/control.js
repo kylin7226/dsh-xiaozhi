@@ -1429,6 +1429,55 @@ export function createControlHandler({
       return
     }
 
+    /**
+     * 设备提醒与系统命令（2026-12-08）。两者都只对在线设备生效：
+     * 固件在待机时会关闭 WebSocket，服务端没有常驻通道可以把它唤醒。
+     */
+    if (method === 'POST' && path === '/devices/notify') {
+      if (!requireTrustedMutation(req, res)) return
+      const body = await readJson(req)
+      const deviceId = deviceIdOf(body)
+      const message = String(body.message ?? '').trim()
+      if (!message) {
+        sendJson(res, 400, { error: { code: 'message-required', message: '请输入提醒内容' } })
+        return
+      }
+      const session = hub.get(deviceId)
+      if (!session?.voice?.notify) {
+        sendJson(res, 409, { error: { code: 'offline', message: '设备不在线' } })
+        return
+      }
+      const sent = session.voice.notify({
+        status: String(body.status ?? '').trim() || '提醒',
+        message: message.slice(0, 120),
+        emotion: String(body.emotion ?? 'neutral'),
+      })
+      logger.info?.(`dsh-xiaozhi: notified ${deviceId}: ${message.slice(0, 40)}`)
+      sendJson(res, 200, { deviceId, sent, deliveredAt: clock() })
+      return
+    }
+
+    if (method === 'POST' && path === '/devices/system') {
+      if (!requireTrustedMutation(req, res)) return
+      const body = await readJson(req)
+      const deviceId = deviceIdOf(body)
+      const command = String(body.command ?? '').trim()
+      const session = hub.get(deviceId)
+      if (!session?.voice?.systemCommand) {
+        sendJson(res, 409, { error: { code: 'offline', message: '设备不在线' } })
+        return
+      }
+      try {
+        session.voice.systemCommand(command)
+      } catch (error) {
+        sendJson(res, 400, { error: { code: 'unsupported-command', message: error.message } })
+        return
+      }
+      logger.info?.(`dsh-xiaozhi: system command ${command} sent to ${deviceId}`)
+      sendJson(res, 200, { deviceId, command, deliveredAt: clock() })
+      return
+    }
+
     if (method === 'POST' && path === '/devices/inject') {
       if (!requireTrustedMutation(req, res)) return
       const body = await readJson(req)

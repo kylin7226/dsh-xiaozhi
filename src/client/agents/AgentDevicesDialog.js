@@ -122,6 +122,40 @@ import { PillSelect } from '../ui/PillSelect.js'
         );
       };
       const targetName = agent.name || t('unnamed');
+      // 设备提醒：每台设备一个输入框；回车或点「发送提醒」都会发到设备屏幕。
+       const [noticeText, setNoticeText] = useState({});
+       const noticeBox = (device) => {
+         const id = device.deviceId;
+         const value = noticeText[id] || '';
+         const send = () => {
+           const text = value.trim();
+           if (!text) return;
+           onDeviceAction('notify', device, text).then(() => {
+             setNoticeText((prev) => ({ ...prev, [id]: '' }));
+           });
+         };
+         return h('div', { className: 'xz-device-notice', style: { display: 'flex', alignItems: 'center', gap: 8, width: '100%' } },
+           h('input', {
+             className: 'xz-input',
+             style: { flex: 1, minWidth: 0 },
+             value,
+             maxLength: 120,
+             placeholder: t('deviceNoticePlaceholder'),
+             'aria-label': t('deviceNotify'),
+             disabled: busyId === id,
+             onChange: (event) => setNoticeText((prev) => ({ ...prev, [id]: event.target.value })),
+             onKeyDown: (event) => {
+               if (event.key === 'Enter') send();
+             }
+           }),
+           h('button', {
+             type: 'button',
+             className: 'xz-btn',
+             disabled: busyId === id || !value.trim(),
+             onClick: send
+           }, t('deviceNotify'))
+         );
+       };
       return h('div', { className: 'xz-modal-mask', onClick: onClose },
         h('div', {
           className: 'xz-modal xz-devices-modal',
@@ -171,13 +205,21 @@ import { PillSelect } from '../ui/PillSelect.js'
                         disabled: busyId === device.deviceId,
                         onClick: () => onDeviceAction('ota', device, device.otaEnabled === false)
                       }, `${t('otaUpgrade')} ${device.otaEnabled === false ? '✕' : '✓'}`),
-                      device.online
-                        ? h('button', {
-                            type: 'button',
-                            className: 'xz-btn',
-                            onClick: () => onDeviceAction('disconnect', device)
-                          }, t('disconnect'))
-                        : null,
+                       device.online
+                         ? h('button', {
+                             type: 'button',
+                             className: 'xz-btn',
+                             onClick: () => onDeviceAction('disconnect', device)
+                           }, t('disconnect'))
+                           : null,
+                       device.online
+                         ? h('button', {
+                             type: 'button',
+                             className: 'xz-btn',
+                             disabled: busyId === device.deviceId,
+                             onClick: () => onDeviceAction('reboot', device)
+                           }, t('deviceReboot'))
+                         : null,
                       h('button', {
                         type: 'button',
                         className: 'xz-btn',
@@ -189,6 +231,7 @@ import { PillSelect } from '../ui/PillSelect.js'
                         onClick: () => onUnbind(device)
                       }, t('agentUnbind'))
                     ),
+                    device.online ? noticeBox(device) : null,
                     toolsPanel(device)
                   )
                 ),

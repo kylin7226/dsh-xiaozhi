@@ -180,6 +180,11 @@
       agentModelHint: '只覆盖模型名；厂商 / Key / 端点仍用全局设置',
       agentModelManual: '未拉到模型清单，可直接手填模型名',
       deviceConfigHint: '保存后在该智能体的设备下次连接生效',
+      deviceReboot: '重启设备',
+      deviceRebootOk: '已发送重启命令',
+      deviceNoticePlaceholder: '输入要在设备屏幕上显示的提醒',
+      deviceNotify: '发送提醒',
+      deviceNotifyOk: '提醒已发送',
       modelFromApi: '从厂商接口拉取（先填 Key）',
       // 「复用 DSH 已配置的厂商」：不要求在插件里再配一遍 Key（2026-11-10）。
       hostProvider: 'DSH 厂商',
