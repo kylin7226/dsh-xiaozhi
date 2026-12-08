@@ -229,6 +229,8 @@ Bot（配置单位）──overrides──> 生效配置 <──全局默认─�
 | POST | `/devices/config` | 兼容入口：按设备反查智能体后写同一份配置（新页面用 `/agents/update`） |
 | POST | `/devices/family` | `{deviceId, memberId}`：设备绑定/切换家庭成员（空串 = 解绑）；非空必须是当前成员（否则 400），家庭服务不可用 → 409 |
 | POST | `/devices/disconnect` | 踢掉当前连接 |
+| POST | `/devices/notify` | `{deviceId, message, status?, emotion?}`：向**在线**设备发一条提醒（`alert`），设备显示标题与正文并播放提示音；设备待机时没有常驻通道，返回 409（2026-12-08） |
+| POST | `/devices/system` | `{deviceId, command}`：向在线设备发系统命令，固件目前只实现 `reboot`；未知命令 400，设备不在线 409（2026-12-08） |
 | POST | `/devices/remove` | 删记录（下次上电会重新自入网） |
 | GET | `/history/agent-conversations` | `?agentId=&limit=50`：智能体绑定设备的会话合并列表（每条带 `deviceId`/`deviceName`） |
 | GET | `/history/conversations` | `?deviceId=&limit=50`：会话列表（标题/起止时间/条数/预览/是否有音频） |
