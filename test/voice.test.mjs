@@ -46,6 +46,39 @@ test('model markup and pictographs never reach the speech layer', () => {
   assert.equal(cleaner.push('</think>正式回答。'), '正式回答。')
 })
 
+test('decimals, version numbers and thousands separators are never split', () => {
+  const run = (text) => {
+    const segmenter = new OutputSegmenter()
+    return [...segmenter.push(text), ...segmenter.flush()]
+  }
+  assert.deepEqual(run('圆周率约为3.14，这是一个常数。'), ['圆周率约为3.14，', '这是一个常数。'])
+  assert.deepEqual(run('当前版本是v1.2.3，请升级。'), ['当前版本是v1.2.3，', '请升级。'])
+  assert.deepEqual(run('股价上涨了5.5%，达到12.34元。'), ['股价上涨了5.5%，', '达到12.34元。'])
+  // 千分位的逗号不是句内停顿：整句一次念出。
+  assert.deepEqual(run('大约有1,000,000人。'), ['大约有1,000,000人。'])
+})
+
+test('a bare URL is kept whole and the text after it still splits', () => {
+  const run = (text) => {
+    const segmenter = new OutputSegmenter()
+    return [...segmenter.push(text), ...segmenter.flush()]
+  }
+  assert.deepEqual(run('详见https://example.com/a?b=1。'), ['详见https://example.com/a?b=1。'])
+  assert.deepEqual(run('请访问 www.example.com/path 查看详情。'), ['请访问 www.example.com/path 查看详情。'])
+  assert.equal(containsSentenceSeparator('https://example.com', true), false)
+})
+
+test('numbered lists keep each item with its marker', () => {
+  const run = (text) => {
+    const segmenter = new OutputSegmenter()
+    return [...segmenter.push(text), ...segmenter.flush()]
+  }
+  assert.deepEqual(run('1. 打开灯\n2. 关灯'), ['1. 打开灯', '2. 关灯'])
+  assert.deepEqual(run('步骤如下：\n1. 打开门\n2. 关灯。'), ['步骤如下：', '1. 打开门', '2. 关灯。'])
+  // 三位以上的数字更像句末数值：照常切开，不与下一句粘连。
+  assert.deepEqual(run('总共需要120. 这是不含税的价格。'), ['总共需要120.', '这是不含税的价格。'])
+})
+
 test('the first chunk leaves before the model finishes its clause', () => {
   const segmenter = new OutputSegmenter({ firstChunkChars: 10 })
   const out = []

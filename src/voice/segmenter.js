@@ -60,6 +60,99 @@ function isDigitAdjacentColon(chars, position) {
   return isDigit(chars[position + 1])
 }
 
+/**
+ * 小数点与版本号：`3.14` / `12.34` / `v1.2.3`。点号两边都是数字时不是句末。
+ * 老实现会把「圆周率约为3.14」念成「圆周率约为三。」和「一四」。
+ */
+function isDecimalPoint(chars, position) {
+  if (position <= 0 || position >= chars.length - 1) return false
+  return chars[position] === '.' && isDigit(chars[position - 1]) && isDigit(chars[position + 1])
+}
+
+/**
+ * 千分位：`1,000,000`。逗号前一位、后三位都是数字，且第四位不是数字（避免把 `12,3456` 这类乱码也放过）。
+ * 只在首句阶段会按逗号切分，所以这条保护只在那时生效。
+ */
+function isThousandsSeparator(chars, position) {
+  if (position <= 0 || position >= chars.length) return false
+  if (chars[position] !== ',' || !isDigit(chars[position - 1])) return false
+  for (let offset = 1; offset <= 3; offset += 1) {
+    if (!isDigit(chars[position + offset])) return false
+  }
+  return !isDigit(chars[position + 4] ?? '')
+}
+
+/**
+ * 行内有序列表标记：`第一个是1. 打开灯`。数字（1–3 位）紧跟点号，点号后是空白，
+ * 且数字前面不是数字——这是一个独立编号而不是句末数字（句末数字后面通常直接结束）。
+ * 行首的 `12.` 同样命中。
+ */
+function isInlineListMarker(chars, position) {
+  if (position <= 0 || position >= chars.length) return false
+  if (chars[position] !== '.') return false
+  if (!isSpace(chars[position + 1] ?? '')) return false
+  let start = position - 1
+  let digits = 0
+  while (start >= 0 && isDigit(chars[start])) {
+    digits += 1
+    start -= 1
+  }
+  // 只认两位以内的编号：三位以上的数字更可能是句末的数值（「共 120. 」），
+  // 宁可多切一刀也不要把两句粘成一句。
+  if (digits === 0 || digits > 2) return false
+  // `v1. ` 不是列表；小数（前后都是数字）已在 isDecimalPoint 处理。
+  return start < 0 || !isDigit(chars[start])
+}
+
+/**
+ * 裸网址里满是 `. : / ?`，任何一处被切开都会被念成「冒号斜杠斜杠」。
+ * 网址是 ASCII 的：从 `://`（或开头的 `www.`）起，到第一个空白或非 ASCII 字符为止，
+ * 这一段里不切分。中文正文紧接在网址后面时（`…/a?b=1。`），中文句号照常切分。
+ */
+function urlRangesOf(chars) {
+  const ranges = []
+  let index = 0
+  while (index < chars.length) {
+    const isScheme = chars[index] === ':' && chars[index + 1] === '/' && chars[index + 2] === '/'
+    const isWww =
+      chars[index] === 'w' &&
+      chars[index + 1] === 'w' &&
+      chars[index + 2] === 'w' &&
+      chars[index + 3] === '.' &&
+      (index === 0 || isSpace(chars[index - 1]))
+    if (!isScheme && !isWww) {
+      index += 1
+      continue
+    }
+    // `://` 的范围从 scheme 的第一个字母算起。
+    let start = index
+    if (isScheme) {
+      while (start > 0 && /[A-Za-z0-9+.-]/.test(chars[start - 1])) start -= 1
+    }
+    let end = index
+    while (end < chars.length) {
+      const code = chars[end].codePointAt(0)
+      if (isSpace(chars[end]) || code > 0x7f) break
+      end += 1
+    }
+    ranges.push([start, end])
+    index = Math.max(end, index + 1)
+  }
+  return ranges
+}
+
+/** 该位置的分隔符是否受保护（数字、列表、网址的一部分），受保护就不切。 */
+function isProtectedSeparator(chars, position, urlRanges) {
+  if (isDigitAdjacentColon(chars, position)) return true
+  if (isDecimalPoint(chars, position)) return true
+  if (isThousandsSeparator(chars, position)) return true
+  if (isInlineListMarker(chars, position)) return true
+  for (const [start, end] of urlRanges) {
+    if (position >= start && position < end) return true
+  }
+  return false
+}
+
 function trimBounds(chars, from, to) {
   let start = from
   let end = to
@@ -69,24 +162,25 @@ function trimBounds(chars, from, to) {
 }
 
 function findNextSplitPoint(chars, startPos, maxLen, separators) {
+  const urlRanges = urlRangesOf(chars)
   const endPos = Math.min(startPos + maxLen, chars.length)
   for (let index = startPos; index < endPos; index += 1) {
     if (chars[index] === '\n') {
       let next = index + 1
       while (next < endPos && (chars[next] === ' ' || chars[next] === '\t')) next += 1
-      // A newline followed by a numbered item belongs to the list, not a split.
+      // 换行本身就是切点：在换行处切开，下一行的编号留在下一段的开头。
       if (next < endPos - 2 && isDigit(chars[next])) return index
       continue
     }
     if (separators.has(chars[index])) {
-      if (isDigitAdjacentColon(chars, index)) continue
+      if (isProtectedSeparator(chars, index, urlRanges)) continue
       return index
     }
   }
   if (endPos < chars.length) {
     for (let index = endPos; index < chars.length; index += 1) {
       if (chars[index] === '\n') return index
-      if (separators.has(chars[index]) && !isDigitAdjacentColon(chars, index)) return index
+      if (separators.has(chars[index]) && !isProtectedSeparator(chars, index, urlRanges)) return index
     }
   }
   return -1
@@ -108,12 +202,20 @@ export function extractSmartSentences(text, minLen, maxLen, isFirst) {
     const splitPos = findNextSplitPoint(chars, startPos, maxLen, separators)
     if (splitPos === -1) {
       const [from, to] = trimBounds(chars, startPos, chars.length - 1)
-      if (to >= from) remaining = chars.slice(from, to + 1).join('')
+      // 前面几轮已经攒下的「不够长 / 没有结束符」的片段要先拼在前面，
+      // 否则会被这一段覆盖掉（列表的第一行就是这样丢的）。
+      if (to >= from) {
+        const tail = chars.slice(from, to + 1).join('')
+        remaining = remaining.length > 0 ? `${remaining} ${tail}` : tail
+      }
       break
     }
     const [from, to] = trimBounds(chars, startPos, splitPos)
     const segment = to >= from ? chars.slice(from, to + 1).join('') : ''
-    const endsWithSeparator = segment.length > 0 && separators.has(segment[segment.length - 1])
+    // 结束符以切点为准：换行和尾随空白会被 trimBounds 去掉，
+    // 只看 segment 的最后一个字符会把「第一行\n」误判成没结束的残句。
+    const endsWithSeparator =
+      separators.has(chars[splitPos]) || (segment.length > 0 && separators.has(segment[segment.length - 1]))
     if (Array.from(segment).length >= minLen && endsWithSeparator) {
       sentences.push(segment)
     } else if (segment.length > 0) {
@@ -128,9 +230,10 @@ export function extractSmartSentences(text, minLen, maxLen, isFirst) {
 export function containsSentenceSeparator(text, isFirst) {
   const separators = isFirst ? FIRST_SEPARATORS : BASE_SEPARATORS
   const chars = Array.from(text)
+  const urlRanges = urlRangesOf(chars)
   for (let index = 0; index < chars.length; index += 1) {
     if (!separators.has(chars[index])) continue
-    if (isDigitAdjacentColon(chars, index)) continue
+    if (isProtectedSeparator(chars, index, urlRanges)) continue
     return true
   }
   return false
@@ -315,10 +418,11 @@ export class OutputSegmenter {
     const chars = Array.from(this.buffer)
     if (chars.length < this.firstChunkChars) return []
     let cut = -1
+    const urlRanges = urlRangesOf(chars)
     for (let index = chars.length - 1; index > 0; index -= 1) {
       const ch = chars[index]
       if (isSpace(ch) || SENTENCE_PAUSE.has(ch) || SENTENCE_END.has(ch)) {
-        if (isDigitAdjacentColon(chars, index)) continue
+        if (isProtectedSeparator(chars, index, urlRanges)) continue
         cut = index
         break
       }
@@ -328,6 +432,15 @@ export class OutputSegmenter {
       // but never inside a run of digits, which would turn "1234" into "12"+"34".
       cut = Math.min(chars.length, this.firstChunkChars) - 1
       let guard = 0
+      // 小数点（3.14）与网址中间也不能作为硬切点。
+      while (
+        guard < 8 &&
+        (isProtectedSeparator(chars, cut, urlRanges) ||
+          (chars[cut] === '.' && isDigit(chars[cut - 1]) && isDigit(chars[cut + 1])))
+      ) {
+        cut += 1
+        guard += 1
+      }
       while (cut + 1 < chars.length && isDigit(chars[cut]) && isDigit(chars[cut + 1]) && guard < 4) {
         cut += 1
         guard += 1
