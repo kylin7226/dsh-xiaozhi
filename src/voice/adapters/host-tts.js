@@ -12,6 +12,8 @@
  *   - 输出采样率随合成模型变化（audio.cpp 按模型真实速率注册），与下行配置不一致时
  *     用 wav.js 的线性插值重采样归一，不引入 ffmpeg；
  *   - 没有语速/语种参数（宿主契约没有），与 DeepSeek TTS 同样处理：不下发 speed/rate。
+ *   - 超时按「首包 + 块间空闲」计（2026-12-08）：整句总预算会在本地合成慢于实时时长
+ *     句播到一半被切断，而首包后失败按契约不换家，用户只听到半句。
  */
 
 import { resamplePcm16 } from '../wav.js'
@@ -42,7 +44,15 @@ export function hostTtsVoices(textToSpeech) {
   }
 }
 
-export function createHostTts({ textToSpeech, voice = '', sampleRate = 24_000, timeoutMs = 30_000 } = {}) {
+export function createHostTts({
+  textToSpeech,
+  voice = '',
+  sampleRate = 24_000,
+  // 首包预算：从发起到收到第一块音频。
+  timeoutMs = 30_000,
+  // 块间空闲预算：相邻两块音频之间的最长等待；每收到一块就续期。
+  idleTimeoutMs = 15_000,
+} = {}) {
   if (!textToSpeech?.resolve || !textToSpeech?.synthesize) {
     throw new Error('host tts: textToSpeech 服务不可用（需 DSH ≥0.2.3 且装有 audio.cpp 等合成插件）')
   }
@@ -61,9 +71,16 @@ export function createHostTts({ textToSpeech, voice = '', sampleRate = 24_000, t
       const from = Number(spec?.provider?.info?.audio?.sampleRate) || target
 
       // 超时与打断合流：外部 signal（代际打断）或超时任一触发都 abort 宿主调用。
+      // 计时器按阶段续期：首包前用 timeoutMs，之后每收到一块音频重置为 idleTimeoutMs，
+      // 所以一句很长的话只要合成持续出音频就不会被整句总时长掐断。
       const controller = new AbortController()
-      const timer = setTimeout(() => controller.abort(), timeoutMs)
-      timer.unref?.()
+      let timer = null
+      const arm = (ms) => {
+        if (timer) clearTimeout(timer)
+        timer = setTimeout(() => controller.abort(), ms)
+        timer.unref?.()
+      }
+      arm(timeoutMs)
       const onAbort = () => controller.abort()
       if (signal) {
         if (signal.aborted) controller.abort()
@@ -74,6 +91,7 @@ export function createHostTts({ textToSpeech, voice = '', sampleRate = 24_000, t
         let carry = Buffer.alloc(0)
         for await (const chunk of textToSpeech.synthesize(spec, controller.signal)) {
           if (!chunk?.length) continue
+          arm(idleTimeoutMs)
           const raw = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
           const pcm = carry.length ? Buffer.concat([carry, raw]) : raw
           const usable = pcm.length - (pcm.length % 2)
@@ -83,7 +101,7 @@ export function createHostTts({ textToSpeech, voice = '', sampleRate = 24_000, t
           yield from === target ? frame : resamplePcm16(frame, from, target)
         }
       } finally {
-        clearTimeout(timer)
+        if (timer) clearTimeout(timer)
         signal?.removeEventListener?.('abort', onAbort)
       }
     },

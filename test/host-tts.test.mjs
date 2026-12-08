@@ -145,6 +145,55 @@ test('external abort and timeout both cancel the host call', async () => {
   await assert.rejects(() => collect(timed, '你好'), /aborted/)
 })
 
+test('timeout is a first-chunk budget, not a whole-sentence budget', async () => {
+  // 首块立即到达（在 30ms 首包预算内），之后每块间隔 80ms：
+  // 总时长远超首包预算，但每块都在空闲预算（1s）内到达，不应被掐断。
+  const service = fakeService({
+    chunks: [Buffer.from([1, 0]), Buffer.from([2, 0]), Buffer.from([3, 0])],
+  })
+  service.synthesize = async function* (spec, signal) {
+    for (const [index, chunk] of [Buffer.from([1, 0]), Buffer.from([2, 0]), Buffer.from([3, 0])].entries()) {
+      if (index > 0) {
+        await new Promise((resolve) => setTimeout(resolve, 80))
+      }
+      if (signal.aborted) throw new Error('aborted')
+      yield chunk
+    }
+  }
+  const adapter = createHostTts({ textToSpeech: service, timeoutMs: 30, idleTimeoutMs: 1_000 })
+  const pcm = await collect(adapter, '你好')
+  assert.deepEqual(pcm, Buffer.from([1, 0, 2, 0, 3, 0]), '长句不应被首包预算掐断')
+})
+
+test('a stall between chunks is cut by the idle timeout', async () => {
+  const service = fakeService()
+  service.synthesize = async function* (spec, signal) {
+    yield Buffer.from([1, 0])
+    await new Promise((_, reject) => {
+      if (signal.aborted) return reject(new Error('aborted'))
+      signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true })
+    })
+  }
+  const adapter = createHostTts({ textToSpeech: service, timeoutMs: 5_000, idleTimeoutMs: 30 })
+  await assert.rejects(() => collect(adapter, '你好'), /aborted/)
+})
+
+test('failover: a candidate that returns no audio is skipped for the next one', async () => {
+  const quiet = { name: 'quiet', async *synthesize() {} }
+  const speaking = { name: 'speaking', async *synthesize() { yield Buffer.from([7, 0]) } }
+  const { createFailoverTts } = await import('../src/voice/adapters/failover.js')
+  const chained = createFailoverTts([quiet, speaking], { labels: ['quiet', 'speaking'], logger: silent })
+  const out = []
+  for await (const chunk of chained.synthesize('你好')) out.push(...chunk)
+  assert.deepEqual(out, [7, 0], '空输出不算成功，应换到下一家')
+
+  // 只有一家且为空：正常返回（会话层记 tts.empty），不抛错。
+  const alone = createFailoverTts([quiet], { labels: ['quiet'], logger: silent })
+  const none = []
+  for await (const chunk of alone.synthesize('你好')) none.push(...chunk)
+  assert.deepEqual(none, [])
+})
+
 test('hostTtsVoices reads the live roster and dedupes across providers', () => {
   const service = fakeService({ voices: ['Vivian', 'stella'] })
   const base = service.snapshot()

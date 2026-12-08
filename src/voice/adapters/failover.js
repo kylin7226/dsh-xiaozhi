@@ -227,7 +227,10 @@ export function createFailoverLlm(candidates, options = {}) {
 }
 
 /**
- * TTS failover 包装：每句话整句缓冲，成功才往下游吐；失败换下一家重来。
+ * TTS failover 包装：**流式**放行（2026-11-16 起）——第一个音频块一到就往下游吐；
+ * 首包之前失败换下一家重来，首包之后失败不换家（换家会把前半句重念一遍）。
+ * 候选正常结束但一个音频块都没吐出，按候选失败处理并换下一家（2026-12-08）：
+ * 空输出不算成功，否则这一句会静默无声，也不会记为该候选的成功。
  *
  * @param {object[]} candidates [0] 是主用；每个需提供 synthesize(text, {signal, sampleRate})
  * @param {{ labels?: string[], logger?: object, deviceId?: string,
@@ -241,7 +244,9 @@ export function createFailoverTts(candidates, options = {}) {
 
   async function* run(text, request = {}) {
     const order = sticky.order()
-    let lastError = null
+    // 「空输出」不是真正的错误：它只负责让位给下一家；如果所有候选都是空输出，
+    // 正常返回而不是抛错（空文本、纯标点的句子本来就没有可朗读内容）。
+    let realError = null
     for (let position = 0; position < order.length; position += 1) {
       const index = order[position]
       const startedAt = clock()
@@ -254,10 +259,18 @@ export function createFailoverTts(candidates, options = {}) {
           // 流式：第一个 chunk 立刻放行，不再整句缓冲（2026-11-16，首包延迟优化）。
           yield Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
         }
-        sticky.success(index)
-        return
+        if (emitted > 0) {
+          sticky.success(index)
+          return
+        }
+        // 正常结束却没有任何音频：当作候选失败换下一家。全部为空时正常返回，
+        // 会话层会记 `tts.empty`（没有备用可换时不应该把空文本报成错误）。
+        const empty = Object.assign(new Error('tts produced no audio'), { candidateFailure: true })
+        if (order.length > 1) {
+          report(index, order[position + 1], empty, startedAt)
+        }
       } catch (error) {
-        lastError = error
+        realError = error
         if (request?.signal?.aborted) return
         // 已经出过音频：换家会把前半句重念一遍，而且那部分已经进了播放队列，
         // 直接抛给会话层（会话会补 sentence_end，下一句继续）。
@@ -277,7 +290,10 @@ export function createFailoverTts(candidates, options = {}) {
         report(index, order[position + 1], error, startedAt)
       }
     }
-    throw lastError ?? new Error('failover tts: all candidates failed')
+    // 走到这里只有两种可能：全部候选都是空输出（正常返回），或没有真正出错的候选。
+    // 候选列表非空（assertCandidates 保证），所以不需要再兜底抛错。
+    if (realError) throw realError
+    return
   }
 
   return {
