@@ -17,6 +17,7 @@ import { createServer } from 'node:http'
 import { createReadStream } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { clientIp, isPrivateAddress, readFirmwareVersion, readIdentity } from './identity.js'
+import { createVisionHandler } from './vision.js'
 import { DeviceStoreError } from './store.js'
 import { VoiceSession } from './voice/session.js'
 import { acceptUpgrade, CLOSE_CODE, rejectUpgrade, UpgradeRejection } from './ws.js'
@@ -39,6 +40,21 @@ function sendJson(res, status, body) {
     'x-content-type-options': 'nosniff',
   })
   res.end(payload)
+}
+
+async function readRawBody(req, limit) {
+  const chunks = []
+  let size = 0
+  for await (const chunk of req) {
+    size += chunk.length
+    if (size > limit) {
+      const error = new Error('request body is too large')
+      error.status = 413
+      throw error
+    }
+    chunks.push(chunk)
+  }
+  return Buffer.concat(chunks)
 }
 
 async function readJsonBody(req, limit = MAX_JSON_BODY) {
@@ -81,6 +97,23 @@ export function createIngress({ config, store, hub, logger, inboundMcp, pending,
   const startedAt = clock()
   const ready = store.load()
   const sessions = new Map()
+  // 拍照识物入口（2026-12-08）：没有配看图模型时为 null，路由与 initialize 里的 vision 都不启用。
+  const visionHandler =
+    config.vision?.explainer && config.vision?.path
+      ? createVisionHandler({
+          explainer: config.vision.explainer,
+          token: String(config.endpoints?.token ?? ''),
+          isKnownDevice: (deviceId) => Boolean(deviceId && store.get(deviceId)),
+          maxBytes: config.vision.maxBytes,
+          logger,
+        })
+      : null
+  /** 照片上传地址：按这次连接请求的 Host 拼（设备刚刚用的就是它，一定可达）。 */
+  function visionUrl(req) {
+    const host = String(req.headers.host ?? '').trim()
+    if (!host) return ''
+    return `http://${host}${config.vision.path}`
+  }
 
   /**
    * Which endpoint the device can actually reach.
@@ -402,7 +435,9 @@ export function createIngress({ config, store, hub, logger, inboundMcp, pending,
             sendBinary: (value) => connection.sendBinary(value),
           },
           adapters: built.adapters,
-          config: built.config,
+          config: visionHandler
+            ? { ...built.config, vision: { url: visionUrl(req), token: String(config.endpoints?.token ?? '') } }
+            : built.config,
           deviceId: built.deviceId || session.deviceId,
           // 与控制台历史对话对齐：hello 下发给设备的 session_id 就是历史里的会话 id。
           sessionId: session.id,
@@ -561,6 +596,15 @@ export function createIngress({ config, store, hub, logger, inboundMcp, pending,
         autoProvision: config.onboarding.autoProvision,
         gateway: config.gatewayRef?.current ? config.gatewayRef.current.describe() : { enabled: false },
         voice: Boolean(config.voice?.enabled && config.voice.build),
+      })
+      return
+    }
+    // 拍照识物的照片上传入口（2026-12-08）：固件拿到照片后 POST 到这里，正文就是工具结果。
+    if (visionHandler && req.method === 'POST' && path === config.vision.path) {
+      await visionHandler(req, res, {
+        deviceId: readIdentity(req, url).deviceId,
+        readBody: readRawBody,
+        sendJson,
       })
       return
     }

@@ -33,7 +33,7 @@ function normalizeSchema(schema) {
 }
 
 export class DeviceMcpClient {
-  constructor({ sendJson, timeoutMs = CALL_TIMEOUT_MS, logger } = {}) {
+  constructor({ sendJson, timeoutMs = CALL_TIMEOUT_MS, logger, vision = null } = {}) {
     this.sendJson = sendJson
     this.timeoutMs = timeoutMs
     this.logger = logger ?? {}
@@ -43,6 +43,8 @@ export class DeviceMcpClient {
     this.ready = false
     this.cursor = ''
     this.sentInitialize = false
+    // 拍照识物（2026-12-08）：`{ url, token }`，固件据此上传照片；为空时不下发，设备不会注册拍照工具。
+    this.vision = vision && typeof vision === 'object' && vision.url ? { url: String(vision.url), token: String(vision.token ?? '') } : null
   }
 
   #send(payload) {
@@ -62,6 +64,7 @@ export class DeviceMcpClient {
         capabilities: {
           roots: { listChanged: true },
           sampling: {},
+          ...(this.vision ? { vision: this.vision } : {}),
         },
         clientInfo: { name: 'XiaozhiClient', version: '1.0.0' },
       },

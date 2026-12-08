@@ -45,6 +45,7 @@ import { createFamilyLlm } from './src/voice/adapters/family.js'
 import { createSpeechSummarizer, DEFAULT_SUMMARY_PROMPT } from './src/voice/spoken-summary.js'
 import { createTopicCommands } from './src/voice/topic-commands.js'
 import { createAnnouncer } from './src/voice/announcer.js'
+import { createVisionExplainer } from './src/vision.js'
 import { describeToolCall, isSensitiveTool } from './src/voice/approval-speech.js'
 import { probeAsr } from './src/voice/asr-probe.js'
 import { hostProviderIssue } from './src/voice/host-provider.js'
@@ -228,6 +229,22 @@ export function resolveConfig(config = {}) {
   const voiceSampleRate = voiceRaw.sampleRate && typeof voiceRaw.sampleRate === 'object' ? voiceRaw.sampleRate : {}
   const voiceFrameMs = voiceRaw.frameMs && typeof voiceRaw.frameMs === 'object' ? voiceRaw.frameMs : {}
   const number = (value, fallback) => (Number.isFinite(Number(value)) ? Number(value) : fallback)
+
+  // 拍照识物（2026-12-08）：`voice.vision` 给一个 OpenAI 兼容的看图模型地址即可启用。
+  const visionRaw = voiceRaw.vision && typeof voiceRaw.vision === 'object' ? voiceRaw.vision : {}
+  const visionBaseUrl = text(visionRaw.baseUrl ?? visionRaw.base_url ?? '')
+  const vision = {
+    // 设备入口上的照片上传路径（固件从 MCP initialize 的 capabilities.vision.url 得到完整地址）。
+    path: text(visionRaw.path ?? '/xiaozhi/vision/'),
+    baseUrl: visionBaseUrl,
+    apiKey: text(visionRaw.apiKey ?? ''),
+    model: text(visionRaw.model ?? ''),
+    maxTokens: positiveInteger(field(visionRaw, ['maxTokens', 'max_tokens'], 300), 300, { min: 16, max: 2_000 }),
+    timeoutMs: positiveInteger(field(visionRaw, ['timeoutMs', 'timeout_ms'], 30_000), 30_000, { min: 1_000, max: 120_000 }),
+    maxBytes: positiveInteger(field(visionRaw, ['maxBytes', 'max_bytes'], 2_097_152), 2_097_152, { min: 65_536, max: 16_777_216 }),
+    systemPrompt: text(visionRaw.systemPrompt ?? ''),
+    enabled: Boolean(visionBaseUrl && text(visionRaw.model ?? '')),
+  }
 
   // The device-side gateway is a command whitelist, so its config must stay
   // explicit; anything malformed is dropped by `createGateway`.
@@ -499,6 +516,7 @@ export function resolveConfig(config = {}) {
         plan: Array.isArray(voiceRaw.asr?.plan) ? voiceRaw.asr.plan.map(String) : undefined,
       },
     },
+    vision,
   }
 }
 
@@ -516,6 +534,22 @@ export function apply(ctx, config = {}) {
   // DSH 自己的模型厂商注册表：本插件不再保存 API Key，直接复用。
   const hostLlm = typeof ctx.get === 'function' ? ctx.get('llm') : undefined
   const resolved = resolveConfig(config)
+  // 拍照识物的看图客户端（配置完整才建；建失败只记日志，不影响设备接入）。
+  let visionExplainer = null
+  if (resolved.vision.enabled) {
+    try {
+      visionExplainer = createVisionExplainer({
+        baseUrl: resolved.vision.baseUrl,
+        apiKey: resolved.vision.apiKey,
+        model: resolved.vision.model,
+        maxTokens: resolved.vision.maxTokens,
+        timeoutMs: resolved.vision.timeoutMs,
+        ...(resolved.vision.systemPrompt ? { systemPrompt: resolved.vision.systemPrompt } : {}),
+      })
+    } catch (error) {
+      logger.error?.(`dsh-xiaozhi: 拍照识物未启用（配置无效）: ${error.message}`)
+    }
+  }
   // 语音链路落盘日志：真实对话后 `Get-Content ~/.dsh-xiaozhi/voice.log -Tail 50` 就能定位。
   initTrace(join(resolved.dataRoot, 'voice.log'))
 
@@ -1260,7 +1294,7 @@ export function apply(ctx, config = {}) {
   }
 
   const ingress = createIngress({
-    config: { ...resolved, voice, gatewayRef },
+    config: { ...resolved, voice, gatewayRef, vision: { ...resolved.vision, explainer: visionExplainer } },
     store,
     hub,
     logger,

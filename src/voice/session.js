@@ -341,6 +341,8 @@ export class VoiceSession {
       this.mcp = new DeviceMcpClient({
         sendJson: (payload) => this.sink.sendJson({ type: 'mcp', payload }),
         logger: this.logger,
+        // 拍照识物：有上传地址时固件才会提供 self.camera.take_photo 工具。
+        vision: this.config?.vision ?? null,
       })
       this.mcp.initialize()
     }

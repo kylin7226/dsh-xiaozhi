@@ -226,6 +226,45 @@ test('device notice and system command reach an online device and are refused fo
   }
 })
 
+test('the camera upload route accepts a known device with the right token and returns plain text', async () => {
+  const harness = await startHarness({
+    // 照片上传用的是 WebSocket 的接入点 token（固件从 MCP initialize 的 vision.token 拿到），不是网关 token。
+    endpoints: { lanWsUrl: '', wanWsUrl: '', token: 'vision-token' },
+    vision: { path: '/xiaozhi/vision/', maxBytes: 1_048_576, explainer: async (_image, question) => `答案：${question}` },
+  })
+  try {
+    await harness.store.ensureDevice({ deviceId: MAC, clientId: randomUUID(), ip: '192.168.1.9' })
+    const boundary = '----ESP32_CAMERA_BOUNDARY'
+    const jpeg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff]), Buffer.alloc(32, 1)])
+    const body = Buffer.concat([
+      Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="question"\r\n\r\n这是什么？\r\n--${boundary}\r\n`),
+      Buffer.from('Content-Disposition: form-data; name="file"; filename="camera.jpg"\r\nContent-Type: image/jpeg\r\n\r\n'),
+      jpeg,
+      Buffer.from(`\r\n--${boundary}--\r\n`),
+    ])
+    const post = (deviceId, authorization) =>
+      fetch(`${harness.base}/xiaozhi/vision/`, {
+        method: 'POST',
+        headers: {
+          'content-type': `multipart/form-data; boundary=${boundary}`,
+          'Device-Id': deviceId,
+          'Client-Id': randomUUID(),
+          ...(authorization ? { authorization } : {}),
+        },
+        body,
+      })
+    const ok = await post(MAC, 'Bearer vision-token')
+    assert.equal(ok.status, 200)
+    assert.equal(await ok.text(), '答案：这是什么？')
+
+    // 未登记的设备被拒；token 错误时也拒绝（本测试的接入点 token 即 TOKEN）。
+    assert.equal((await post('AA:BB:CC:DD:EE:FF', `Bearer ${TOKEN}`)).status, 403)
+    assert.equal((await post(MAC, 'Bearer wrong')).status, 401)
+  } finally {
+    await harness.dispose()
+  }
+})
+
 test('a cold device registers itself and is told where to connect', async () => {
   const harness = await startHarness({
     endpoints: { lanWsUrl: '', wanWsUrl: 'wss://iot.example.com/xiaozhi/v1/', token: 'tk-1' },
