@@ -13,8 +13,11 @@
 
 ## 安装
 
-**环境**：DeepSeek Harness 0.2.2 及以上（Desktop / Web 均可；本插件在 Desktop 0.2.2-rc.3 上实测安装与运行），
-Node 20 以上，pnpm 在 `PATH` 里（DSH 自带）。插件运行在 DSH 主进程内，**没有独立安装包，
+**环境**：DeepSeek Harness 0.2.2 及以上（Desktop / Web 均可；本插件在 Desktop 0.2.2-rc.3 上实测安装与运行，
+2026-12-07 在 Web 0.2.3-alpha.4 上核实服务契约与单测；`engines.dsh` 声明为
+`>=0.2.2-rc.3 <0.3.0 || ^0.2.3-alpha.4`）。**DSH 内置合成（TTS `host`）需要 DSH ≥0.2.3**。
+Node 跟随 DSH 的要求：0.2.3-alpha.1 起为 **24.22.3+（24.x）或 26.13.1+**（旧版 DSH 0.2.2 为 Node 20+），
+pnpm 在 `PATH` 里（DSH 自带）。插件运行在 DSH 主进程内，**没有独立安装包，
 也没有构建步骤**——`client.js` 已随仓库提交，装完重启 DSH 即生效。
 
 ### 方式一：npm（推荐，一条命令）

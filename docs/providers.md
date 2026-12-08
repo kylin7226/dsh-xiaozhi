@@ -55,6 +55,9 @@
    **ASR `local` 更名「DSH 内置识别」（2026-12-07）**：实际提供方由宿主 `speechToText` 的注册 roster
    决定（不再写死 SenseVoice）；新增 `localProviderId` 字段（`speechProvider` 类型，选项来自
    `GET /asr/local`），空 = 跟随 DSH 默认选择；该字段进了存储/编辑白名单，保存不再被剥掉。
+   **注意 DSH 的默认识别选择（0.2.3-alpha.2 起）**：宿主语音输入的默认识别从本地 SenseVoice 改为
+   「自动」——有 DeepSeek 账号/API Key 时优先云端识别。`localProviderId` 留空跟随的就是这份选择，
+   不一定是本机 audio.cpp；要钉住本机提供方，在「识别提供方」下拉里显式选中它。
 1. **切换粒度不同**：LLM 只在未出字前切；TTS 只在首包前切（出过音频后不换家，避免重念半句）；ASR 在整段结束时回放 PCM
    重试（缓存上限 60s，回放不推 partial）。主动打断不算失败。
 2. **粘性**：切到备用并成功后先继续用它，`cooldownMs`（默认 5 分钟）后才重新先试主用；

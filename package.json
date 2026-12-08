@@ -4,6 +4,9 @@
   "type": "module",
   "description": "Xiaozhi (小智) ESP32 device ingress for DeepSeek Harness: zero-touch OTA bootstrap, LAN discovery, device approval, and a realtime voice pipeline (VAD / ASR / LLM / TTS) with a management console.",
   "license": "MIT",
+  "engines": {
+    "dsh": ">=0.2.2-rc.3 <0.3.0 || ^0.2.3-alpha.4"
+  },
   "author": "aishangwuji",
   "homepage": "https://github.com/aishangwuji/dsh-xiaozhi#readme",
   "repository": {

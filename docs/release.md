@@ -11,6 +11,7 @@
 | 当前版本 | 0.2.0（2026-11-17 发布） |
 | 安装 | `dsh plugin --profile <p> add @aishangwuji/dsh-xiaozhi`；或 Plugins → Add plugin 填包名/仓库地址；或 `add github:aishangwuji/dsh-xiaozhi`。装完刷新页面 |
 | 本机开发 | profile `desktop` 里是 `link:D:/Demo/esp-xiaozhi/dsh-xiaozhi`（运行副本 A）。改 `index.js` / `src/**` 后重启 DSH；只改 `cordis.patch.yml` 默认值不重装也生效 |
+| 兼容声明 | `engines.dsh: ">=0.2.2-rc.3 <0.3.0 || ^0.2.3-alpha.4"`（2026-12-07）：接受 0.2.2-rc.3+ 的 0.2.x 与 0.2.3-alpha.4+ 的预发布/正式版，拒绝 0.3.0 与更旧版本。预发布版本只匹配同 tuple 带预发布的比较符，所以两段并集缺一不可；host TTS 功能本身需 ≥0.2.3（服务缺失时构建期显式报错，不影响加载） |
 
 包名用 scope 而不是裸 `dsh-xiaozhi`：npm 上那个名字已被一个无关项目（「旗驭小智 AI 网关」）占用，装错会得到别人的插件。目录仍叫 `dsh-xiaozhi`，数据目录仍是 `~/.dsh-xiaozhi/`。
 
@@ -55,5 +56,4 @@ git -c http.proxy=http://127.0.0.1:7897 -c https.proxy=http://127.0.0.1:7897 pus
 5. 轮询 registry：`npm view @aishangwuji/dsh-xiaozhi version --registry=https://registry.npmjs.org`；
 6. 打 tag、建 GitHub Release（通用步骤见 `D:\Projects\dsh\AGENTS.md` §5）；
 7. 从 registry 真实安装一次验证：`dsh plugin --profile <p> add @aishangwuji/dsh-xiaozhi`。
-
 
