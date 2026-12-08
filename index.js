@@ -43,6 +43,7 @@ import { buildLlmAdapter, buildTtsAdapter, buildAsrAdapter, createVoiceAdapters,
 import { createDshSessionLlm } from './src/voice/adapters/dsh-session.js'
 import { createFamilyLlm } from './src/voice/adapters/family.js'
 import { createSpeechSummarizer, DEFAULT_SUMMARY_PROMPT } from './src/voice/spoken-summary.js'
+import { createTopicCommands } from './src/voice/topic-commands.js'
 import { probeAsr } from './src/voice/asr-probe.js'
 import { hostProviderIssue } from './src/voice/host-provider.js'
 import { createOpusStreamEncoder, encodePcmToOpus, probeFfmpeg, UplinkDecoder } from './src/voice/codec.js'
@@ -705,6 +706,14 @@ export function apply(ctx, config = {}) {
     },
   }
 
+  // 语音话题指令（2026-12-08）：「换个话题 / 回到刚才的话题」在本地换会话，不送进 DSH。
+  const topicCommands = createTopicCommands({
+    voiceSessions,
+    currentSessionId: (agentId, device) =>
+      String(pinnedSessionFor(device) || sessionBindings.get(agentId) || '').trim(),
+    logger,
+  })
+
   /**
    * 语音审批应答器：只有「这条会话确实绑在一个有在线设备的 Bot 上」才接。
    * 接到后由当前正在等的 VoiceSession 念问题、收一次「允许/拒绝」；
@@ -930,7 +939,8 @@ export function apply(ctx, config = {}) {
           const sessionAdapter = sessionMode
             ? (() => {
                 try {
-                  return createDshSessionLlm({
+                  return topicCommands.wrap(
+                    createDshSessionLlm({
                     bridge: sessionBridge,
                     sessionId: () => ensureVoiceSession(device),
                     instruction: resolved.voice.session.instruction,
@@ -942,7 +952,10 @@ export function apply(ctx, config = {}) {
                     progressMinIntervalMs: resolved.voice.session.progressMinIntervalMs,
                     heartbeatMs: resolved.voice.session.heartbeatMs,
                     logger,
-                  })
+                  }),
+                    device,
+                    agentOf(device),
+                  )
                 } catch (error) {
                   // 建连不能因为后端不可用就断掉：让设备连上，说第一句时走兜底语音报错。
                   logger.error?.(
